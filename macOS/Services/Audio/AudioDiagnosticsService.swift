@@ -1,6 +1,6 @@
 import Foundation
 @preconcurrency import AVFoundation
-import ScreenCaptureKit
+@preconcurrency import ScreenCaptureKit
 import Speech
 import AppKit
 

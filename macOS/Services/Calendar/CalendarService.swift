@@ -87,42 +87,23 @@ public final class CalendarService: ObservableObject, @unchecked Sendable {
     // MARK: - Authorization
 
     public func checkAuthorization() {
-        let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(macOS 14.0, *) {
-            DispatchQueue.main.async {
-                self.hasCalendarAccess = (status == .fullAccess)
-            }
-        } else {
-            DispatchQueue.main.async {
-                self.hasCalendarAccess = (status == .authorized)
-            }
-        }
-        if hasCalendarAccess {
-            fetchUpcomingMeetings()
-        }
+        applyAccess(granted: EKEventStore.authorizationStatus(for: .event) == .fullAccess)
     }
 
     public func requestAccess(completion: @escaping @Sendable (Bool) -> Void) {
-        if #available(macOS 14.0, *) {
-            eventStore.requestFullAccessToEvents { [weak self] granted, _ in
-                DispatchQueue.main.async {
-                    self?.hasCalendarAccess = granted
-                    if granted {
-                        self?.fetchUpcomingMeetings()
-                    }
-                    completion(granted)
-                }
-            }
-        } else {
-            eventStore.requestAccess(to: .event) { [weak self] granted, _ in
-                DispatchQueue.main.async {
-                    self?.hasCalendarAccess = granted
-                    if granted {
-                        self?.fetchUpcomingMeetings()
-                    }
-                    completion(granted)
-                }
-            }
+        eventStore.requestFullAccessToEvents { [weak self] granted, _ in
+            self?.applyAccess(granted: granted)
+            DispatchQueue.main.async { completion(granted) }
+        }
+    }
+
+    /// Publishes the access state on the main queue and loads events when access is granted.
+    private func applyAccess(granted: Bool) {
+        DispatchQueue.main.async {
+            self.hasCalendarAccess = granted
+        }
+        if granted {
+            fetchUpcomingMeetings()
         }
     }
 

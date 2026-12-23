@@ -194,25 +194,33 @@ public struct SettingsView: View {
                 loadSpeakers()
             }
         }
-        .onChange(of: selectedProvider) { _, _ in notifySettingsChanged() }
-        .onChange(of: selectedSTTProvider) { _, _ in notifySettingsChanged() }
-        .onChange(of: elevenLabsApiKey) { _, _ in notifySettingsChanged() }
-        .onChange(of: openRouterModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: openRouterCustomModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: openRouterDeepModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: anthropicModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: anthropicDeepModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: openaiModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: openaiDeepModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: customLlmModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: customLlmDeepModel) { _, _ in notifySettingsChanged() }
-        .onChange(of: customLlmUrl) { _, _ in notifySettingsChanged() }
-        .onChange(of: openRouterApiKey) { _, _ in notifySettingsChanged() }
-        .onChange(of: anthropicApiKey) { _, _ in notifySettingsChanged() }
-        .onChange(of: openaiApiKey) { _, _ in notifySettingsChanged() }
-        .onChange(of: customLlmApiKey) { _, _ in notifySettingsChanged() }
-        .onChange(of: cadenceSeconds) { _, _ in notifySettingsChanged() }
-        .onChange(of: userName) { _, _ in notifySettingsChanged() }
+        .onChange(of: settingsFingerprint) { _, _ in notifySettingsChanged() }
+    }
+
+    /// Every setting that the running app must react to. One observed value keeps `body`
+    /// small enough for the Swift type checker.
+    private var settingsFingerprint: [String] {
+        [
+            selectedProvider,
+            selectedSTTProvider,
+            elevenLabsApiKey,
+            openRouterModel,
+            openRouterCustomModel,
+            openRouterDeepModel,
+            anthropicModel,
+            anthropicDeepModel,
+            openaiModel,
+            openaiDeepModel,
+            customLlmModel,
+            customLlmDeepModel,
+            customLlmUrl,
+            openRouterApiKey,
+            anthropicApiKey,
+            openaiApiKey,
+            customLlmApiKey,
+            String(cadenceSeconds),
+            userName,
+        ]
     }
 
     private func notifySettingsChanged() {
