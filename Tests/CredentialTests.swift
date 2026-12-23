@@ -24,7 +24,8 @@ struct CredentialTests {
             let store = CredentialStore(storage: storage, legacyDefaults: defaults)
 
             #expect(store.value(for: .openRouter) == "legacy-value")
-            #expect(try storage.read(account: "openrouter_api_key") == Data("legacy-value".utf8))
+            let stored1 = try storage.read(account: "openrouter_api_key")
+            #expect(stored1 == Data("legacy-value".utf8))
             #expect(defaults.string(forKey: "openrouter_api_key") == nil)
         }
     }
@@ -65,9 +66,11 @@ struct CredentialTests {
             let store = CredentialStore(storage: storage, legacyDefaults: defaults)
 
             store.set("value", for: .slack)
-            #expect(try storage.read(account: "slack_bot_token") != nil)
+            let stored2 = try storage.read(account: "slack_bot_token")
+            #expect(stored2 != nil)
             store.set("", for: .slack)
-            #expect(try storage.read(account: "slack_bot_token") == nil)
+            let stored3 = try storage.read(account: "slack_bot_token")
+            #expect(stored3 == nil)
         }
     }
 
@@ -106,6 +109,7 @@ struct CredentialTests {
         storage.setFailure(lockedKeychain)
         #expect(throws: lockedKeychain) { try manager.getOrCreateKey(for: "m2") }
         storage.setFailure(nil)
-        #expect(try storage.read(account: "meeting-m2") == nil)
+        let stored4 = try storage.read(account: "meeting-m2")
+        #expect(stored4 == nil)
     }
 }

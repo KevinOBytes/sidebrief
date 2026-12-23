@@ -11,6 +11,7 @@ public enum CredentialAccount: String, CaseIterable, Sendable {
     case gitHub = "github_token"
     case googleDrive = "gdrive_api_key"
     case slack = "slack_bot_token"
+    case honcho = "honcho_api_key"
 
     /// The name that a `.env` file uses for this value.
     var environmentName: String {
@@ -23,6 +24,7 @@ public enum CredentialAccount: String, CaseIterable, Sendable {
         case .gitHub: return "GITHUB_TOKEN"
         case .googleDrive: return "GDRIVE_API_KEY"
         case .slack: return "SLACK_BOT_TOKEN"
+        case .honcho: return "HONCHO_API_KEY"
         }
     }
 }
