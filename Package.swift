@@ -26,7 +26,7 @@ let package = Package(
         .testTarget(
             name: "SidebriefTests",
             dependencies: ["SidebriefCore"],
-            path: "tests"
+            path: "Tests"
         )
     ]
 )
