@@ -11,12 +11,14 @@ public struct SettingsView: View {
     @AppStorage("selected_stt_provider") private var selectedSTTProvider: String = "apple_speech"
 
     // API Keys
-    @AppStorage("elevenlabs_api_key") private var elevenLabsApiKey: String = ""
-    @AppStorage("openrouter_api_key") private var openRouterApiKey: String = ""
-    @AppStorage("anthropic_api_key") private var anthropicApiKey: String = ""
-    @AppStorage("openai_api_key") private var openaiApiKey: String = ""
+    @ObservedObject private var credentialStore = CredentialStore.shared
+    @State private var keyImportMessage: String?
+    @Credential(.elevenLabs) private var elevenLabsApiKey: String
+    @Credential(.openRouter) private var openRouterApiKey: String
+    @Credential(.anthropic) private var anthropicApiKey: String
+    @Credential(.openAI) private var openaiApiKey: String
     @AppStorage("custom_llm_url") private var customLlmUrl: String = "http://localhost:11434/v1/chat/completions"
-    @AppStorage("custom_llm_api_key") private var customLlmApiKey: String = ""
+    @Credential(.customLLM) private var customLlmApiKey: String
 
     // Models (Isolated Per Provider)
     @AppStorage("openrouter_model") private var openRouterModel: String = "anthropic/claude-sonnet-5"
@@ -87,10 +89,10 @@ public struct SettingsView: View {
 
     // External Connected Sources State
     @AppStorage("github_repo") private var githubRepo: String = ""
-    @AppStorage("github_token") private var githubToken: String = ""
+    @Credential(.gitHub) private var githubToken: String
     @AppStorage("gdrive_folder_id") private var gdriveFolderId: String = ""
-    @AppStorage("gdrive_api_key") private var gdriveApiKey: String = ""
-    @AppStorage("slack_bot_token") private var slackBotToken: String = ""
+    @Credential(.googleDrive) private var gdriveApiKey: String
+    @Credential(.slack) private var slackBotToken: String
     @AppStorage("slack_channel") private var slackChannel: String = ""
 
     @State private var isSyncingGitHub: Bool = false
@@ -221,6 +223,28 @@ public struct SettingsView: View {
             String(cadenceSeconds),
             userName,
         ]
+    }
+
+    private func importEnvironmentFile() {
+        let panel = NSOpenPanel()
+        panel.message = "Choose a .env file. Sidebrief adds only the keys you haven't set."
+        panel.prompt = "Import"
+        panel.showsHiddenFiles = true
+        panel.allowsMultipleSelection = false
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        do {
+            let imported = credentialStore.importMissing(
+                fromEnvironmentFile: try String(contentsOf: url, encoding: .utf8)
+            )
+            switch imported.count {
+            case 0: keyImportMessage = "That file has no new keys for Sidebrief."
+            case 1: keyImportMessage = "Added 1 key."
+            default: keyImportMessage = "Added \(imported.count) keys."
+            }
+        } catch {
+            keyImportMessage = "Could not read that file: \(error.localizedDescription)"
+        }
     }
 
     private func notifySettingsChanged() {
@@ -355,6 +379,25 @@ public struct SettingsView: View {
 
     private var providersTab: some View {
         Form {
+            Section("API Keys") {
+                HStack {
+                    Text("Keys are stored in your Mac Keychain.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                    Spacer()
+                    Button("Import from .env File...") {
+                        importEnvironmentFile()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+                if let message = credentialStore.errorMessage ?? keyImportMessage {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundColor(credentialStore.errorMessage == nil ? .secondary : .red)
+                }
+            }
+
             Section("Live Transcription (STT)") {
                 Picker("Transcription Engine", selection: $selectedSTTProvider) {
                     Text("Apple Speech (macOS Native, Free)").tag("apple_speech")

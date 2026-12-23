@@ -10,16 +10,16 @@ public struct OnboardingView: View {
     @AppStorage("user_name") private var userName: String = ""
     @AppStorage("selected_llm_provider") private var selectedProvider: String = "openrouter"
     @AppStorage("selected_stt_provider") private var selectedSTTProvider: String = "apple_speech"
-    @AppStorage("elevenlabs_api_key") private var elevenLabsApiKey: String = ""
-    @AppStorage("openrouter_api_key") private var openRouterApiKey: String = ""
+    @Credential(.elevenLabs) private var elevenLabsApiKey: String
+    @Credential(.openRouter) private var openRouterApiKey: String
     @AppStorage("openrouter_model") private var openRouterModel: String = "anthropic/claude-sonnet-5"
     @AppStorage("openrouter_custom_model") private var openRouterCustomModel: String = ""
-    @AppStorage("anthropic_api_key") private var anthropicApiKey: String = ""
+    @Credential(.anthropic) private var anthropicApiKey: String
     @AppStorage("anthropic_model") private var anthropicModel: String = "claude-3-7-sonnet-20250219"
-    @AppStorage("openai_api_key") private var openAIApiKey: String = ""
+    @Credential(.openAI) private var openAIApiKey: String
     @AppStorage("openai_model") private var openAIModel: String = "gpt-4o"
     @AppStorage("custom_llm_url") private var customEndpoint: String = "http://localhost:11434/v1/chat/completions"
-    @AppStorage("custom_llm_api_key") private var customApiKey: String = ""
+    @Credential(.customLLM) private var customApiKey: String
     @AppStorage("custom_llm_model") private var customModel: String = "llama3.3"
     @AppStorage("selected_space_id") private var selectedSpaceId: String = "space-work"
 

@@ -64,7 +64,7 @@ public final class FullAudioRecordingStore: @unchecked Sendable {
             )
         }
 
-        let key = try AudioKeychainManager.shared.getOrCreateKey(for: meetingId)
+        let key = try AudioKeychainManager.shared.existingKey(for: meetingId)
 
         return try await withCheckedThrowingContinuation { continuation in
             queue.async {

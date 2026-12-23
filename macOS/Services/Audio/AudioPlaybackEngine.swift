@@ -215,7 +215,7 @@ public final class AudioPlaybackEngine: @unchecked Sendable {
     // MARK: - Private Helpers
 
     private func scheduleChunksFromOffset(_ offsetMs: Int64) {
-        guard let mId = meetingId, let key = try? AudioKeychainManager.shared.getOrCreateKey(for: mId) else { return }
+        guard let mId = meetingId, let key = try? AudioKeychainManager.shared.existingKey(for: mId) else { return }
 
         // Schedule mic chunks
         for chunk in micChunks where chunk.endOffsetMs > offsetMs {

@@ -195,13 +195,13 @@ public final class AppCoordinator: ObservableObject {
         } else {
             switch provider {
             case .openrouter:
-                resolvedKey = !apiKeyOverride.isEmpty ? apiKeyOverride : (UserDefaults.standard.string(forKey: "openrouter_api_key") ?? "")
+                resolvedKey = !apiKeyOverride.isEmpty ? apiKeyOverride : CredentialStore.shared.value(for: .openRouter)
             case .anthropic:
-                resolvedKey = UserDefaults.standard.string(forKey: "anthropic_api_key") ?? ""
+                resolvedKey = CredentialStore.shared.value(for: .anthropic)
             case .openai:
-                resolvedKey = UserDefaults.standard.string(forKey: "openai_api_key") ?? ""
+                resolvedKey = CredentialStore.shared.value(for: .openAI)
             case .custom:
-                resolvedKey = UserDefaults.standard.string(forKey: "custom_llm_api_key") ?? ""
+                resolvedKey = CredentialStore.shared.value(for: .customLLM)
             }
         }
 
@@ -249,8 +249,8 @@ public final class AppCoordinator: ObservableObject {
         }
 
         let providerRaw = UserDefaults.standard.string(forKey: "selected_stt_provider") ?? "apple_speech"
-        let elKey = UserDefaults.standard.string(forKey: "elevenlabs_api_key") ?? ""
-        let openaiKey = UserDefaults.standard.string(forKey: "openai_api_key") ?? ""
+        let elKey = CredentialStore.shared.value(for: .elevenLabs)
+        let openaiKey = CredentialStore.shared.value(for: .openAI)
 
         switch providerRaw {
         case "elevenlabs":
@@ -719,7 +719,6 @@ public final class AppCoordinator: ObservableObject {
     // MARK: - Memory & Multi-Email Data Management
 
     public func loadLocalData() {
-        bootstrapEnvironmentKeys()
 
         // Load or seed context spaces (restricted to the 3 allowed spaces)
         var loadedSpaces = store.getContextSpaces()
@@ -924,42 +923,6 @@ public final class AppCoordinator: ObservableObject {
             """
         )
         store.saveSummary(demoSummary)
-    }
-
-    private func bootstrapEnvironmentKeys() {
-        let elKey = UserDefaults.standard.string(forKey: "elevenlabs_api_key") ?? ""
-        let orKey = UserDefaults.standard.string(forKey: "openrouter_api_key") ?? ""
-
-        if elKey.isEmpty || orKey.isEmpty {
-            var loadedEl = ProcessInfo.processInfo.environment["ELEVENLABS_API_KEY"] ?? ""
-            var loadedOr = ProcessInfo.processInfo.environment["OPENROUTER_API_KEY"] ?? ""
-
-            let candidates = [
-                URL(fileURLWithPath: "/Users/example/Projects/sidebrief/.env"),
-                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".hermes/.env"),
-                FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Projects/sidebrief/.env")
-            ]
-
-            for url in candidates {
-                if (loadedEl.isEmpty || loadedOr.isEmpty), let content = try? String(contentsOf: url, encoding: .utf8) {
-                    for line in content.components(separatedBy: .newlines) {
-                        let trimmed = line.trimmingCharacters(in: .whitespaces)
-                        if trimmed.hasPrefix("ELEVENLABS_API_KEY=") && loadedEl.isEmpty {
-                            loadedEl = String(trimmed.dropFirst("ELEVENLABS_API_KEY=".count)).trimmingCharacters(in: .whitespaces)
-                        } else if trimmed.hasPrefix("OPENROUTER_API_KEY=") && loadedOr.isEmpty {
-                            loadedOr = String(trimmed.dropFirst("OPENROUTER_API_KEY=".count)).trimmingCharacters(in: .whitespaces)
-                        }
-                    }
-                }
-            }
-
-            if elKey.isEmpty && !loadedEl.isEmpty {
-                UserDefaults.standard.set(loadedEl, forKey: "elevenlabs_api_key")
-            }
-            if orKey.isEmpty && !loadedOr.isEmpty {
-                UserDefaults.standard.set(loadedOr, forKey: "openrouter_api_key")
-            }
-        }
     }
 
     private func seedInitialEmailAccounts() {
