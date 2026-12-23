@@ -2,7 +2,16 @@ import SwiftUI
 import AppKit
 import SidebriefCore
 
+/// Turns on live data before SwiftUI creates the app, whose properties open the database.
 @main
+enum SidebriefLauncher {
+    @MainActor
+    static func main() {
+        AppDataLocation.useLiveData()
+        SidebriefApp.main()
+    }
+}
+
 public struct SidebriefApp: App {
     @StateObject private var coordinator = AppCoordinator.shared
     @ObservedObject private var updater = UpdateCheckerService.shared

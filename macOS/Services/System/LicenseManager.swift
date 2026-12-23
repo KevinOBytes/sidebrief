@@ -165,6 +165,8 @@ public final class LicenseManager: ObservableObject {
     }
 
     private func resolveApiBaseUrl() -> String {
+        // Nothing listens on this port, so a test run can't send this Mac's hardware ID anywhere.
+        guard AppDataLocation.isLive else { return "http://127.0.0.1:9" }
         if let custom = UserDefaults.standard.string(forKey: "backend_api_url"), !custom.isEmpty {
             return custom
         }

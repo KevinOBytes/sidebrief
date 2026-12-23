@@ -17,8 +17,8 @@ public final class FullAudioRecordingStore: @unchecked Sendable {
         if let custom = customRecordingsDirectory {
             self.recordingsDirectory = custom
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            self.recordingsDirectory = appSupport.appendingPathComponent("Sidebrief/Recordings", isDirectory: true)
+            self.recordingsDirectory = AppDataLocation.directory
+                .appendingPathComponent("Recordings", isDirectory: true)
         }
         try? fileManager.createDirectory(at: self.recordingsDirectory, withIntermediateDirectories: true)
     }

@@ -13,7 +13,7 @@ public enum AudioKeyError: LocalizedError, Equatable {
 /// If the Keychain fails, this throws: audio encrypted with a key that was never saved is lost.
 public final class AudioKeychainManager: @unchecked Sendable {
     public static let shared = AudioKeychainManager(
-        storage: KeychainSecretStorage(service: "com.sidebrief.audio.encryption")
+        storage: AppDataLocation.secretStorage(service: "com.sidebrief.audio.encryption")
     )
 
     private let storage: SecretStorage

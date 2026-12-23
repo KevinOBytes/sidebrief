@@ -30,8 +30,9 @@ public enum CredentialAccount: String, CaseIterable, Sendable {
 @MainActor
 public final class CredentialStore: ObservableObject {
     public static let shared = CredentialStore(
-        storage: KeychainSecretStorage(service: "com.sidebrief.credentials"),
-        legacyDefaults: .standard
+        storage: AppDataLocation.secretStorage(service: "com.sidebrief.credentials"),
+        // Without live data there is nothing to migrate, and migrating would delete the originals.
+        legacyDefaults: AppDataLocation.isLive ? UserDefaults.standard : nil
     )
 
     @Published private var values: [CredentialAccount: String] = [:]
@@ -40,14 +41,14 @@ public final class CredentialStore: ObservableObject {
 
     private let storage: SecretStorage
 
-    public init(storage: SecretStorage, legacyDefaults: UserDefaults) {
+    public init(storage: SecretStorage, legacyDefaults: UserDefaults?) {
         self.storage = storage
         for account in CredentialAccount.allCases {
             do {
                 values[account] = try Self.load(account, from: storage, legacyDefaults: legacyDefaults)
             } catch {
                 // Keep a plain-text value usable (and in place) when it could not be moved.
-                values[account] = legacyDefaults.string(forKey: account.rawValue)
+                values[account] = legacyDefaults?.string(forKey: account.rawValue)
                 errorMessage = error.localizedDescription
             }
         }
@@ -110,10 +111,10 @@ public final class CredentialStore: ObservableObject {
     private static func load(
         _ account: CredentialAccount,
         from storage: SecretStorage,
-        legacyDefaults: UserDefaults
+        legacyDefaults: UserDefaults?
     ) throws -> String? {
         var stored = try storage.read(account: account.rawValue)
-        guard let legacy = legacyDefaults.string(forKey: account.rawValue) else {
+        guard let legacyDefaults, let legacy = legacyDefaults.string(forKey: account.rawValue) else {
             return stored.map { String(decoding: $0, as: UTF8.self) }
         }
 

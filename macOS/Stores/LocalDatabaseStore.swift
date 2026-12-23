@@ -14,8 +14,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
         if let customURL = databaseURL {
             fileURL = customURL
         } else {
-            let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            let dir = appSupport.appendingPathComponent("Sidebrief", isDirectory: true)
+            let dir = AppDataLocation.directory
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             fileURL = dir.appendingPathComponent("sidebrief_local.sqlite")
         }

@@ -51,8 +51,8 @@ public actor EncryptedChunkWriter {
         self.chunkDurationSeconds = chunkDurationSeconds
         self.streamEpoch = streamEpoch ?? Int64(Date().timeIntervalSince1970 * 1000)
 
-        let baseDir = journalDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("Sidebrief/Journal/\(meetingId)/\(trackId)", isDirectory: true)
+        let baseDir = journalDirectory ?? AppDataLocation.directory
+            .appendingPathComponent("Journal/\(meetingId)/\(trackId)", isDirectory: true)
         self.journalDirectory = baseDir
 
         try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
