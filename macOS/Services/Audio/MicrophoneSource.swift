@@ -64,7 +64,7 @@ final class MicrophoneSource: @unchecked Sendable {
         observer = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
         ) { [weak self] _ in
-            self?.queue.async { self?.restart(attempt: 1) }
+            self?.queue.async { [weak self] in self?.restart(attempt: 1) }
         }
     }
 

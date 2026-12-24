@@ -145,7 +145,8 @@ struct MeetingAssistantTests {
                 model: "m", system: "s", messages: [LLMMessage(role: .user, text: "hi")],
                 schema: SuggestionAnswer.schema, maxTokens: 10, timeout: 5
             )
-            return try #require(JSONSerialization.jsonObject(with: #require(request.httpBody)) as? [String: Any])
+            let data = try #require(request.httpBody)
+            return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
         }
         for provider in LLMProviderType.allCases { #expect(try body(provider)["temperature"] == nil) }
         #expect(try body(.openrouter)["response_format"] != nil)

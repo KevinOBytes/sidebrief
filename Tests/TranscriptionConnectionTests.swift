@@ -187,7 +187,8 @@ struct TranscriptionConnectionTests {
     func request() throws {
         let adapter = ElevenLabsStreamingSTTAdapter(apiKey: "secret", languageCode: "de", vocabulary: ["Honcho", "Hermes"])
         let request = adapter.makeRequest(sampleRate: 48_000)
-        let items = try #require(URLComponents(url: #require(request.url), resolvingAgainstBaseURL: false)?.queryItems)
+        let url = try #require(request.url)
+        let items = try #require(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems)
         #expect(items.contains(URLQueryItem(name: "audio_format", value: "pcm_48000")))
         #expect(items.contains(URLQueryItem(name: "language_code", value: "de")))
         #expect(items.filter { $0.name == "keyterms" }.compactMap(\.value) == ["Honcho", "Hermes"])

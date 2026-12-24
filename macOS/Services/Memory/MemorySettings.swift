@@ -3,9 +3,7 @@ import Foundation
 /// The memory sources the user connected, kept between launches, and the library that searches them.
 @MainActor
 public final class MemorySettings: ObservableObject {
-    public static let shared = MemorySettings(
-        defaults: AppDataLocation.isLive ? .standard : UserDefaults(suiteName: "sidebrief-tests-\(UUID().uuidString)")!
-    )
+    public static let shared = MemorySettings(defaults: AppDataLocation.defaults)
 
     @Published public private(set) var connections: [MemoryConnection]
     @Published public private(set) var statuses: [String: MemoryConnectionStatus] = [:]

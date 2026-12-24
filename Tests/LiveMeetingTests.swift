@@ -3,7 +3,7 @@ import Testing
 @testable import SidebriefCore
 
 /// Audio the test controls instead of a microphone.
-private final class FakeAudio: MeetingAudio, @unchecked Sendable {
+final class FakeAudio: MeetingAudio, @unchecked Sendable {
     let events: AsyncStream<CaptureEvent>
     let input: AsyncStream<CaptureEvent>.Continuation
     private let lock = NSLock()
@@ -31,7 +31,7 @@ private final class FakeAudio: MeetingAudio, @unchecked Sendable {
 }
 
 /// Says one more sentence when a track ends, as real services do.
-private final class LateTranscriber: TranscriptionServiceProtocol, @unchecked Sendable {
+final class LateTranscriber: TranscriptionServiceProtocol, @unchecked Sendable {
     let eventStream: AsyncStream<TranscriptionEvent>
     let input: AsyncStream<TranscriptionEvent>.Continuation
     init() { (eventStream, input) = AsyncStream.makeStream(of: TranscriptionEvent.self) }
@@ -44,7 +44,7 @@ private final class LateTranscriber: TranscriptionServiceProtocol, @unchecked Se
     }
 }
 
-private func line(_ text: String, track: String, at start: Int64, id: String = UUID().uuidString, speaker: String = "Speaker 1", isProvisional: Bool = false) -> TranscriptSegment {
+func line(_ text: String, track: String, at start: Int64, id: String = UUID().uuidString, speaker: String = "Speaker 1", isProvisional: Bool = false) -> TranscriptSegment {
     TranscriptSegment(
         id: id, meetingId: String(track.split(separator: "-", maxSplits: 1).last ?? ""), trackId: track, speakerLabel: speaker,
         text: text, startOffsetMs: start, endOffsetMs: start + 900, isProvisional: isProvisional
@@ -52,7 +52,7 @@ private func line(_ text: String, track: String, at start: Int64, id: String = U
 }
 
 @MainActor
-private func eventually(_ condition: () -> Bool) async -> Bool {
+func eventually(_ condition: () -> Bool) async -> Bool {
     for _ in 0..<300 {
         if condition() { return true }
         try? await Task.sleep(for: .milliseconds(10))
@@ -272,7 +272,8 @@ struct RecordingTests {
         }
         #expect(try MeetingRecording.export(chunks, to: url) == 0)
         let wav = try Data(contentsOf: url)
-        #expect(wav.count == 44 + 4 * 48_000 * 4)
+        let expectedBytes = 44 + 4 * 48_000 * 4
+        #expect(wav.count == expectedBytes)
         #expect(sample(wav, frame: 24_000, side: 0) == 1_000)
         #expect(sample(wav, frame: 24_000, side: 1) == 0)
         #expect(sample(wav, frame: 72_000, side: 0) == 0)

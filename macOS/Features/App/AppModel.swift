@@ -31,14 +31,14 @@ public final class AppModel: ObservableObject {
 
     private static let spaceKey = "selected_space_id"
 
-    init(store: LocalDatabaseStore = .shared, memory: MemorySettings = .shared) {
+    init(store: LocalDatabaseStore = .shared, memory: MemorySettings = .shared, live: LiveMeeting? = nil) {
         self.store = store
         self.memory = memory
-        live = LiveMeeting(store: store)
+        self.live = live ?? LiveMeeting(store: store)
 
         if store.getContextSpaces().isEmpty { ContextSpace.defaultSpaces.forEach(store.saveContextSpace) }
         let spaces = store.getContextSpaces()
-        let savedSpace = UserDefaults.standard.string(forKey: Self.spaceKey)
+        let savedSpace = AppDataLocation.defaults.string(forKey: Self.spaceKey)
         self.spaces = spaces
         activeSpace = spaces.first { $0.id == savedSpace } ?? spaces.first ?? ContextSpace.defaultSpaces[0]
 
@@ -163,7 +163,7 @@ public final class AppModel: ObservableObject {
 
     public func activate(_ space: ContextSpace) {
         activeSpace = space
-        UserDefaults.standard.set(space.id, forKey: Self.spaceKey)
+        AppDataLocation.defaults.set(space.id, forKey: Self.spaceKey)
         reloadFacts()
     }
 

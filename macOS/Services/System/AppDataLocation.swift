@@ -39,6 +39,13 @@ public enum AppDataLocation {
         }
     }
 
+    /// Settings that tests must not share with the app, or with an earlier test run.
+    static var defaults: UserDefaults {
+        isLive ? .standard : UserDefaults(suiteName: temporarySuite) ?? .standard
+    }
+
+    private static let temporarySuite = "sidebrief-temporary-\(UUID().uuidString)"
+
     static func secretStorage(service: String) -> SecretStorage {
         isLive ? KeychainSecretStorage(service: service) : InMemorySecretStorage()
     }

@@ -15,7 +15,8 @@ public final class LicenseManager: ObservableObject {
 
     private let licenseKeyStorageKey = "sidebrief_license_key"
     private let licenseeEmailStorageKey = "sidebrief_licensee_email"
-    private let isLicensedStorageKey = "sidebrief_is_licensed"
+    /// Earlier versions set `sidebrief_is_licensed` without asking a server, so that flag isn't trusted.
+    private let isLicensedStorageKey = "sidebrief_license_confirmed_by_server"
     private let activatedAtStorageKey = "sidebrief_activated_at"
 
     public var maskedKey: String {
@@ -29,22 +30,25 @@ public final class LicenseManager: ObservableObject {
         Self.getHardwareUUID()
     }
 
-    private init() {
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = AppDataLocation.defaults) {
+        self.defaults = defaults
         loadStoredLicense()
     }
 
     private func loadStoredLicense() {
-        let storedKey = UserDefaults.standard.string(forKey: licenseKeyStorageKey) ?? ""
-        let storedEmail = UserDefaults.standard.string(forKey: licenseeEmailStorageKey) ?? ""
-        let storedLicensed = UserDefaults.standard.bool(forKey: isLicensedStorageKey)
-        let storedActivated = UserDefaults.standard.object(forKey: activatedAtStorageKey) as? Date
+        let storedKey = defaults.string(forKey: licenseKeyStorageKey) ?? ""
+        let storedEmail = defaults.string(forKey: licenseeEmailStorageKey) ?? ""
+        let storedLicensed = defaults.bool(forKey: isLicensedStorageKey)
+        let storedActivated = defaults.object(forKey: activatedAtStorageKey) as? Date
 
         self.licenseKey = storedKey
         self.licenseeEmail = storedEmail
         self.isLicensed = storedLicensed && !storedKey.isEmpty
         self.activationDate = storedActivated
 
-        if !storedKey.isEmpty {
+        if isLicensed {
             self.statusMessage = "Active License"
         }
     }
@@ -95,10 +99,10 @@ public final class LicenseManager: ObservableObject {
                 self.activationDate = Date()
                 self.statusMessage = "License activated successfully!"
 
-                UserDefaults.standard.set(cleanKey, forKey: licenseKeyStorageKey)
-                UserDefaults.standard.set(licEmail, forKey: licenseeEmailStorageKey)
-                UserDefaults.standard.set(true, forKey: isLicensedStorageKey)
-                UserDefaults.standard.set(Date(), forKey: activatedAtStorageKey)
+                defaults.set(cleanKey, forKey: licenseKeyStorageKey)
+                defaults.set(licEmail, forKey: licenseeEmailStorageKey)
+                defaults.set(true, forKey: isLicensedStorageKey)
+                defaults.set(Date(), forKey: activatedAtStorageKey)
 
                 self.isValidating = false
                 return true
@@ -140,10 +144,10 @@ public final class LicenseManager: ObservableObject {
         self.activationDate = nil
         self.statusMessage = "License removed."
 
-        UserDefaults.standard.removeObject(forKey: licenseKeyStorageKey)
-        UserDefaults.standard.removeObject(forKey: licenseeEmailStorageKey)
-        UserDefaults.standard.removeObject(forKey: isLicensedStorageKey)
-        UserDefaults.standard.removeObject(forKey: activatedAtStorageKey)
+        defaults.removeObject(forKey: licenseKeyStorageKey)
+        defaults.removeObject(forKey: licenseeEmailStorageKey)
+        defaults.removeObject(forKey: isLicensedStorageKey)
+        defaults.removeObject(forKey: activatedAtStorageKey)
     }
 
     public static func getHardwareUUID() -> String {
