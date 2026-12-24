@@ -72,7 +72,7 @@ struct LiveMeetingView: View {
         }
         ToolbarItem(placement: .secondaryAction) {
             Button("Floating panel", systemImage: "pip.enter") { model.toggleFloatingPanel() }
-                .help("Show suggestions over other apps. The panel is hidden from screen sharing.")
+                .help("Show suggestions over other apps. It can be visible when you share your whole screen.")
         }
     }
 

@@ -22,7 +22,7 @@ final class FloatingPanelController {
         panel.becomesKeyOnlyIfNeeded = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
-        // Leaves the panel out of screen sharing, so notes stay private.
+        // Asks capture apps to leave the panel out. Newer ones can ignore this, so nothing in the app promises it.
         panel.sharingType = .none
         panel.minSize = NSSize(width: 320, height: 220)
         if !panel.setFrameUsingName("SidebriefPanel"), let screen = NSScreen.main?.visibleFrame {
