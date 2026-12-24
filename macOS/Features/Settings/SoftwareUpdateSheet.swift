@@ -38,7 +38,7 @@ public struct SoftwareUpdateSheet: View {
 
                     ScrollView {
                         Text(updater.releaseNotes)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.callout)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                     }

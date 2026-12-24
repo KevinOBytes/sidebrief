@@ -70,7 +70,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
         self.audioFormat = AVAudioFormat(
             commonFormat: .pcmFormatInt16,
             sampleRate: AudioCaptureService.sampleRate,
-            channels: AVAudioChannelCount(AudioCaptureService.channelCount),
+            channels: 1,
             interleaved: false
         ) ?? AVAudioFormat(
             commonFormat: .pcmFormatInt16,
@@ -96,11 +96,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
         if currentStatus == .notDetermined {
             let hasSpeechDesc = Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil
             if hasSpeechDesc {
-                authStatus = await withCheckedContinuation { continuation in
-                    SFSpeechRecognizer.requestAuthorization { status in
-                        continuation.resume(returning: status)
-                    }
-                }
+                authStatus = await SpeechPermission.request()
             } else {
                 authStatus = .denied
             }
@@ -109,13 +105,13 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
         }
 
         guard authStatus == .authorized else {
-            continuation.yield(.error(trackId: track.id, message: "Apple Speech Recognition permission not granted (status: \(authStatus.rawValue)). Please allow in System Settings > Privacy & Security > Speech Recognition."))
+            continuation.yield(.error(trackId: track.id, message: "Sidebrief isn't allowed to use Apple's speech recognition. Turn it on in System Settings, Privacy & Security, Speech Recognition."))
             return
         }
 
-        let rec = recognizer ?? SFSpeechRecognizer(locale: locale) ?? SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
+        let rec = recognizer ?? SFSpeechRecognizer(locale: locale)
         guard let validRecognizer = rec, validRecognizer.isAvailable else {
-            continuation.yield(.error(trackId: track.id, message: "Speech recognizer unavailable for locale \(locale.identifier)."))
+            continuation.yield(.error(trackId: track.id, message: "Apple's speech recognition isn't available for \(Locale.current.localizedString(forIdentifier: locale.identifier) ?? locale.identifier)."))
             return
         }
 
@@ -217,8 +213,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                 let durationSec = Double(max(500, session.latestOffsetMs - session.segmentStartOffsetMs)) / 1000.0
                 let speaker: String
                 if session.isMic {
-                    let userName = UserDefaults.standard.string(forKey: "sidebrief_user_name") ?? "You"
-                    speaker = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "You" : userName
+                    speaker = "You"
                 } else {
                     speaker = SpeakerDiarizationService.shared.attributeSpeaker(
                         meetingId: session.meetingId,
@@ -317,8 +312,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
             let durationSec = Double(max(500, session.latestOffsetMs - session.segmentStartOffsetMs)) / 1000.0
             let speaker: String
             if session.isMic {
-                let userName = UserDefaults.standard.string(forKey: "sidebrief_user_name") ?? "You"
-                speaker = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "You" : userName
+                speaker = "You"
             } else {
                 speaker = SpeakerDiarizationService.shared.attributeSpeaker(
                     meetingId: session.meetingId,
@@ -372,8 +366,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
 
                 let speaker: String
                 if session.isMic {
-                    let userName = UserDefaults.standard.string(forKey: "sidebrief_user_name") ?? "You"
-                    speaker = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "You" : userName
+                    speaker = "You"
                 } else {
                     if session.utterancePCMData.count >= 3200 {
                         speaker = SpeakerDiarizationService.shared.attributeSpeaker(

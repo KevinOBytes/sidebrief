@@ -63,21 +63,24 @@ cat << 'EOF' > "$CONTENTS/Info.plist"
     <key>CFBundleShortVersionString</key>
     <string>1.0.0</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Sidebrief requires microphone access to record and transcribe your side of meetings with AES-GCM 256-bit encryption.</string>
+    <string>Sidebrief records your side of a meeting. Recordings are encrypted on this Mac.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Sidebrief uses speech recognition to transcribe meeting audio directly on your Mac.</string>
+    <string>Sidebrief can write down what is said with Apple's speech recognition.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Sidebrief captures system audio via ScreenCaptureKit to transcribe remote participants.</string>
-    <key>NSSystemAdministrationUsageDescription</key>
-    <string>Sidebrief captures system audio via ScreenCaptureKit to transcribe remote participants.</string>
+    <string>Sidebrief records the Mac's sound so that it can write down what the other people in a call say.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Sidebrief accesses your calendar to detect upcoming meetings, link meeting titles, and identify attendees.</string>
+    <string>Sidebrief shows your next meetings so that you can start recording them with one click.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Sidebrief accesses your calendar to detect upcoming meetings, link meeting titles, and identify attendees.</string>
+    <string>Sidebrief shows your next meetings so that you can start recording them with one click.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>

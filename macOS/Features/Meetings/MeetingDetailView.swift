@@ -1,0 +1,256 @@
+import SwiftUI
+
+struct MeetingDetailView: View {
+    @EnvironmentObject private var model: AppModel
+    @EnvironmentObject private var live: LiveMeeting
+    let meeting: Meeting
+
+    private enum Tab {
+        case summary
+        case transcript
+    }
+
+    @State private var tab = Tab.summary
+    @State private var title = ""
+    @State private var segments: [TranscriptSegment] = []
+    @State private var summary: MeetingSummary?
+    @State private var chunks: [AudioChunk] = []
+    @State private var speaker: SpeakerToName?
+    @State private var asksToDelete = false
+    @State private var error: String?
+    @State private var isExporting = false
+    @StateObject private var player = RecordingPlayer()
+
+    private var isRunning: Bool { live.isActive && live.meeting?.id == meeting.id }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            header.padding(.horizontal, 24).padding(.vertical, 16)
+            if !chunks.isEmpty {
+                PlayerBar(player: player).padding(.horizontal, 24).padding(.bottom, 12)
+            }
+            Divider()
+            switch tab {
+            case .summary: summaryView
+            case .transcript: transcriptView
+            }
+        }
+        .onAppear(perform: load)
+        .onDisappear { player.stop() }
+        .onChange(of: model.summarizing) { summary = model.store.getSummary(meetingId: meeting.id) }
+        .sheet(item: $speaker) { speaker in
+            NameSpeakerView(
+                label: speaker.label,
+                knownNames: model.store.getSpeakerProfiles(spaceId: meeting.spaceId).map(\.name)
+            ) { rename(speaker.label, to: $0) }
+        }
+        .confirmationDialog("Delete \(meeting.title)?", isPresented: $asksToDelete) {
+            Button("Delete meeting and recording", role: .destructive) { model.deleteMeeting(meeting) }
+        } message: {
+            Text("This can't be undone.")
+        }
+        .errorAlert("That didn't work", message: $error)
+    }
+
+    private var header: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Title", text: $title)
+                    .textFieldStyle(.plain)
+                    .font(.title2.bold())
+                    .onSubmit { model.renameMeeting(meeting.id, to: title) }
+                Text(details).font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Picker("View", selection: $tab) {
+                Text("Summary").tag(Tab.summary)
+                Text("Transcript").tag(Tab.transcript)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+            if isExporting { ProgressView().controlSize(.small) }
+            Menu("Export", systemImage: "square.and.arrow.up") {
+                ForEach(MeetingExportFormat.allCases) { format in
+                    Button(format.title) { export(format) }
+                }
+                Divider()
+                Button("Recording (WAV, not encrypted)", action: exportRecording).disabled(chunks.isEmpty)
+            }
+            .fixedSize()
+            Button("Delete", systemImage: "trash", role: .destructive) { asksToDelete = true }
+                .labelStyle(.iconOnly)
+                .disabled(isRunning)
+                .help(isRunning ? "Stop the meeting first" : "Delete this meeting")
+        }
+    }
+
+    private var details: String {
+        let start = meeting.actualStartTime ?? meeting.createdAt
+        var parts = [start.formatted(date: .long, time: .shortened)]
+        if let end = meeting.actualEndTime { parts.append(MeetingFormat.duration(end.timeIntervalSince(start))) }
+        if let space = model.spaces.first(where: { $0.id == meeting.spaceId }), model.spaces.count > 1 { parts.append(space.name) }
+        if meeting.estimatedCostUSD > 0 { parts.append("about \(MeetingFormat.cost(meeting.estimatedCostUSD))") }
+        return parts.joined(separator: ", ")
+    }
+
+    // MARK: - Summary
+
+    private var summaryView: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                if let problem = model.summaryErrors[meeting.id] {
+                    NoticeRow(text: "The summary couldn't be written. \(problem)").clipShape(.rect(cornerRadius: 8))
+                }
+                if model.summarizing.contains(meeting.id) {
+                    HStack {
+                        ProgressView().controlSize(.small)
+                        Text("Writing the summary").foregroundStyle(.secondary)
+                    }
+                } else if !segments.isEmpty, !isRunning {
+                    Button(summary == nil ? "Write a summary" : "Write it again") { model.summarize(meeting) }
+                }
+                if let summary { SummarySections(summary: summary, onPlay: play) }
+                if segments.isEmpty { Text("Nothing was said in this meeting.").foregroundStyle(.secondary) }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - Transcript
+
+    private var transcriptView: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 4) {
+                ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
+                    TranscriptRow(
+                        segment: segment,
+                        showsSpeaker: index == 0 || segments[index - 1].speakerLabel != segment.speakerLabel,
+                        size: TextScalePreference.regular.transcriptBodySize,
+                        onRename: { speaker = SpeakerToName(label: $0) },
+                        onSelect: chunks.isEmpty ? nil : { play(segment.startOffsetMs) }
+                    )
+                }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    // MARK: - Actions
+
+    private func load() {
+        title = meeting.title
+        segments = model.store.getTranscriptSegments(meetingId: meeting.id).filter { !$0.isProvisional }
+        summary = model.store.getSummary(meetingId: meeting.id)
+        chunks = isRunning ? [] : model.store.getAudioChunks(meetingId: meeting.id)
+        player.load(meetingId: meeting.id, chunks: chunks)
+    }
+
+    private func play(_ offsetMs: Int64) {
+        do { try player.play(from: offsetMs) } catch { self.error = error.localizedDescription }
+    }
+
+    private func rename(_ label: String, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        SpeakerDiarizationService.shared.batchRenameSpeakers(
+            meetingId: meeting.id, spaceId: meeting.spaceId, renames: [label: name], saveToDirectory: [label]
+        )
+        segments = model.store.getTranscriptSegments(meetingId: meeting.id).filter { !$0.isProvisional }
+    }
+
+    private func export(_ format: MeetingExportFormat) {
+        do {
+            guard let data = MeetingExportService.shared.data(format, meeting: meeting, segments: segments, summary: summary) else {
+                throw CocoaError(.fileWriteUnknown)
+            }
+            guard let url = SavePanel.ask(name: meeting.title, fileExtension: format.fileExtension) else { return }
+            try data.write(to: url, options: .atomic)
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
+    private func exportRecording() {
+        guard let url = SavePanel.ask(name: meeting.title, fileExtension: "wav") else { return }
+        isExporting = true
+        let chunks = chunks
+        Task {
+            do {
+                let unreadable = try await Task.detached { try MeetingRecording.export(chunks, to: url) }.value
+                if unreadable > 0 { error = "\(unreadable) short pieces couldn't be read and are silent in the file." }
+            } catch {
+                self.error = error.localizedDescription
+            }
+            isExporting = false
+        }
+    }
+}
+
+private struct SummarySections: View {
+    let summary: MeetingSummary
+    let onPlay: (Int64) -> Void
+
+    var body: some View {
+        Text(summary.overview).font(.title3).lineSpacing(3)
+
+        section("Key points", summary.keyPoints) { Text($0) }
+        section("Decisions", summary.decisions) { decision in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(decision.status == "confirmed" ? decision.title : "\(decision.title) (\(decision.status))").fontWeight(.medium)
+                if !decision.rationale.isEmpty { Text(decision.rationale).foregroundStyle(.secondary) }
+                source(decision.evidenceQuote, at: decision.timestampOffsetMs)
+            }
+        }
+        section("Actions", summary.actionItems) { action in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(action.task).fontWeight(.medium)
+                let details = [action.assignee, action.dueDate.map { "due \($0)" }].compactMap { $0 }.joined(separator: ", ")
+                if !details.isEmpty { Text(details).foregroundStyle(.secondary) }
+                source(action.evidenceQuote, at: action.timestampOffsetMs)
+            }
+        }
+        section("Open questions", summary.unresolvedQuestions) { Text($0) }
+
+        if let email = summary.followUpEmailDraft, !email.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("Follow-up email").font(.headline)
+                    Spacer()
+                    Button("Copy") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(email, forType: .string)
+                    }
+                }
+                Text(email)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func section<Item: Hashable>(
+        _ title: String, _ items: [Item], @ViewBuilder row: @escaping (Item) -> some View
+    ) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(title).font(.headline)
+                ForEach(items, id: \.self) { row($0) }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func source(_ quote: String?, at offsetMs: Int64?) -> some View {
+        if let quote, let offsetMs {
+            Button("\u{201C}\(quote)\u{201D}, \(MeetingFormat.offset(offsetMs))") { onPlay(offsetMs) }
+                .buttonStyle(.link)
+                .multilineTextAlignment(.leading)
+                .help("Play this moment")
+        }
+    }
+}

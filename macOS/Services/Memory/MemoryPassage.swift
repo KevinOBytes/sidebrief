@@ -1,14 +1,20 @@
 import Foundation
 
-public enum MemorySourceKind: String, Codable, Sendable, CaseIterable {
+public enum MemorySourceKind: String, Codable, Sendable {
+    /// Facts saved in Sidebrief itself.
+    case facts
     /// Markdown notes such as MEMORY.md, AGENTS.md, SOUL.md or Hermes memory files.
     case notes
     case claudeSessions
     case chatGPTExport
     case honcho
 
+    /// The kinds a user can connect.
+    public static let connectable: [MemorySourceKind] = [.notes, .claudeSessions, .chatGPTExport, .honcho]
+
     public var displayName: String {
         switch self {
+        case .facts: "Saved facts"
         case .notes: "Notes"
         case .claudeSessions: "Claude sessions"
         case .chatGPTExport: "ChatGPT export"

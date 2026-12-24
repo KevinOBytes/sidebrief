@@ -175,9 +175,9 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             sqlite3_exec(db, "ALTER TABLE local_speaker_profiles ADD COLUMN voice_sample_blob BLOB;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_speaker_profiles ADD COLUMN gender_estimate TEXT;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_meetings ADD COLUMN master_audio_path TEXT;", nil, nil, nil)
+            sqlite3_exec(db, "ALTER TABLE local_transcript_segments ADD COLUMN translation TEXT;", nil, nil, nil)
             sqlite3_exec(db, "DELETE FROM local_speaker_profiles WHERE rowid NOT IN (SELECT min(rowid) FROM local_speaker_profiles GROUP BY space_id, name);", nil, nil, nil)
         }
-        seedDefaultVocabularyIfNeeded()
     }
 
     // MARK: - Meeting Operations
@@ -232,20 +232,6 @@ public final class LocalDatabaseStore: @unchecked Sendable {
 
         // Enqueue to outbox
         enqueueOutbox(entityType: "meeting", entityId: meeting.id, spaceId: meeting.spaceId, object: meeting)
-    }
-
-    public func updateMeetingMasterAudioPath(meetingId: String, path: String) {
-        queue.sync {
-            let sql = "UPDATE local_meetings SET master_audio_path = ?, updated_at = ? WHERE id = ?;"
-            var stmt: OpaquePointer?
-            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
-                sqlite3_bind_text(stmt, 1, (path as NSString).utf8String, -1, nil)
-                sqlite3_bind_double(stmt, 2, Date().timeIntervalSince1970)
-                sqlite3_bind_text(stmt, 3, (meetingId as NSString).utf8String, -1, nil)
-                sqlite3_step(stmt)
-            }
-            sqlite3_finalize(stmt)
-        }
     }
 
     public func getMeeting(id: String) -> Meeting? {
@@ -417,11 +403,12 @@ public final class LocalDatabaseStore: @unchecked Sendable {
     public func saveTranscriptSegments(_ segments: [TranscriptSegment]) {
         guard !segments.isEmpty else { return }
         let sql = """
-        INSERT INTO local_transcript_segments (id, meeting_id, track_id, speaker_label, text, start_offset_ms, end_offset_ms, is_provisional, revision, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO local_transcript_segments (id, meeting_id, track_id, speaker_label, text, start_offset_ms, end_offset_ms, is_provisional, revision, created_at, translation)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET
             speaker_label = excluded.speaker_label,
             text = excluded.text,
+            translation = excluded.translation,
             start_offset_ms = excluded.start_offset_ms,
             end_offset_ms = excluded.end_offset_ms,
             is_provisional = excluded.is_provisional,
@@ -443,6 +430,11 @@ public final class LocalDatabaseStore: @unchecked Sendable {
                     sqlite3_bind_int(stmt, 8, seg.isProvisional ? 1 : 0)
                     sqlite3_bind_int(stmt, 9, Int32(seg.revision))
                     sqlite3_bind_double(stmt, 10, seg.createdAt.timeIntervalSince1970)
+                    if let translation = seg.translation {
+                        sqlite3_bind_text(stmt, 11, (translation as NSString).utf8String, -1, nil)
+                    } else {
+                        sqlite3_bind_null(stmt, 11)
+                    }
                     sqlite3_step(stmt)
                     sqlite3_reset(stmt)
                 }
@@ -453,7 +445,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
     }
 
     public func getTranscriptSegments(meetingId: String) -> [TranscriptSegment] {
-        let sql = "SELECT id, meeting_id, track_id, speaker_label, text, start_offset_ms, end_offset_ms, is_provisional, revision, created_at FROM local_transcript_segments WHERE meeting_id = ? ORDER BY start_offset_ms ASC, created_at ASC;"
+        let sql = "SELECT id, meeting_id, track_id, speaker_label, text, start_offset_ms, end_offset_ms, is_provisional, revision, created_at, translation FROM local_transcript_segments WHERE meeting_id = ? ORDER BY start_offset_ms ASC, created_at ASC;"
         return queue.sync {
             var segments: [TranscriptSegment] = []
             var stmt: OpaquePointer?
@@ -470,6 +462,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
                     let prov = sqlite3_column_int(stmt, 7) != 0
                     let rev = Int(sqlite3_column_int(stmt, 8))
                     let createdAt = Date(timeIntervalSince1970: sqlite3_column_double(stmt, 9))
+                    let translation = sqlite3_column_text(stmt, 10).map { String(cString: $0) }
 
                     segments.append(TranscriptSegment(
                         id: id,
@@ -478,6 +471,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
                         providerSegmentId: id,
                         speakerLabel: speaker,
                         text: text,
+                        translation: translation,
                         startOffsetMs: startMs,
                         endOffsetMs: endMs,
                         isProvisional: prov,
@@ -1004,24 +998,6 @@ public final class LocalDatabaseStore: @unchecked Sendable {
 
     // MARK: - Custom Vocabulary Operations
 
-    public func seedDefaultVocabularyIfNeeded() {
-        let existing = getVocabulary()
-        guard existing.isEmpty else { return }
-
-        let defaults: [(String, String?, String?)] = [
-            ("Sidebrief", "sighd-breef", nil)
-        ]
-
-        for (phrase, soundsLike, spaceId) in defaults {
-            saveVocabularyItem(CustomVocabularyItem(
-                spaceId: spaceId,
-                phrase: phrase,
-                soundsLike: soundsLike,
-                boost: 2.0
-            ))
-        }
-    }
-
     public func getVocabulary(spaceId: String? = nil) -> [CustomVocabularyItem] {
         var sql = "SELECT id, space_id, phrase, sounds_like, boost, created_at FROM local_custom_vocabulary"
         if let sp = spaceId, !sp.isEmpty {
@@ -1105,50 +1081,6 @@ public final class LocalDatabaseStore: @unchecked Sendable {
     }
 
     // MARK: - Speaker Profile Operations
-
-    public func seedDefaultSpeakerProfilesIfNeeded(force: Bool = false) {
-        let existing = getSpeakerProfiles()
-        guard existing.isEmpty || force else { return }
-
-        let savedName = UserDefaults.standard.string(forKey: "user_name") ?? ""
-        let defaultName = !savedName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            ? savedName.trimmingCharacters(in: .whitespacesAndNewlines)
-            : (NSFullUserName().isEmpty ? "User" : NSFullUserName())
-
-        let defaults: [SpeakerProfile] = [
-            SpeakerProfile(
-                id: "speaker-user-profile",
-                spaceId: nil,
-                name: defaultName,
-                roleOrTitle: "Founder & Lead Architect",
-                organization: "Sidebrief",
-                notesOrContext: "Speaks as primary user/operator in meetings.",
-                aliases: ["You"]
-            ),
-            SpeakerProfile(
-                id: "sample-speaker-elena",
-                spaceId: "space-work",
-                name: "Elena Rostova",
-                roleOrTitle: "VP of Engineering",
-                organization: "Acme Labs",
-                notesOrContext: "Technical leadership; focused on architecture and deliverables.",
-                aliases: ["Elena"]
-            ),
-            SpeakerProfile(
-                id: "sample-speaker-marcus",
-                spaceId: "space-work",
-                name: "Marcus Vance",
-                roleOrTitle: "Managing Director",
-                organization: "Vance Partners",
-                notesOrContext: "Business strategy and timelines.",
-                aliases: ["Marcus"]
-            )
-        ]
-
-        for profile in defaults {
-            saveSpeakerProfile(profile)
-        }
-    }
 
     public func getSpeakerProfiles(spaceId: String? = nil) -> [SpeakerProfile] {
         var sql = "SELECT id, space_id, name, role_or_title, organization, notes_or_context, aliases, created_at, updated_at, voiceprint_json, voice_sample_blob, gender_estimate FROM local_speaker_profiles"

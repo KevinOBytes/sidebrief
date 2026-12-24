@@ -433,7 +433,7 @@ struct StorageTests {
         try? FileManager.default.removeItem(at: tempDir)
     }
 
-    @Test("License Manager Activation, Hardware UUID, and Key Masking")
+    @Test("A License Needs the Server's Answer")
     @MainActor
     func testLicenseManagerActivationAndMasking() async {
         let manager = LicenseManager.shared
@@ -444,22 +444,13 @@ struct StorageTests {
         let hwid = LicenseManager.getHardwareUUID()
         #expect(!hwid.isEmpty)
 
-        // Activate with syntax key
+        // A well-formed key isn't a license until a server has said so.
         let activated = await manager.activate(key: testKey, email: testEmail)
-        #expect(activated == true)
-        #expect(manager.isLicensed == true)
-        #expect(manager.licenseKey == testKey)
-        #expect(manager.maskedKey.hasPrefix("SB-"))
-        #expect(manager.maskedKey.hasSuffix("EF90"))
-
-        // Deep link handler
-        let deepLinkUrl = URL(string: "sidebrief://activate?key=SB-5555-6666-7777-8888")!
-        let handled = manager.handleActivationUrl(deepLinkUrl)
-        #expect(handled == true)
-
-        // Cleanup
-        manager.deactivate()
+        #expect(activated == false)
         #expect(manager.isLicensed == false)
+
+        #expect(manager.handleActivationUrl(URL(string: "sidebrief://activate?key=SB-5555-6666-7777-8888")!))
+        #expect(!manager.handleActivationUrl(URL(string: "https://activate?key=SB-5555-6666-7777-8888")!))
     }
 
     @Test("Update Checker Semantic Version Comparison")

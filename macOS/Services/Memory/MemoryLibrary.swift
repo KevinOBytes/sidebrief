@@ -178,7 +178,7 @@ public actor MemoryLibrary {
         case .notes: return NotesMemorySource(location: url)
         case .claudeSessions: return ClaudeSessionsMemorySource(location: url)
         case .chatGPTExport: return ChatGPTExportMemorySource(location: url)
-        case .honcho: return nil
+        case .honcho, .facts: return nil
         }
     }
 }

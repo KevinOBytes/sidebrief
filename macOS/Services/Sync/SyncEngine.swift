@@ -6,43 +6,18 @@ public final class SyncEngine: ObservableObject, @unchecked Sendable {
     @Published public var syncStatus: SyncStatus = .idle
 
     private let store: LocalDatabaseStore
-    private var backendBaseURL: URL
+    /// Nil while the user hasn't set up a server, and then nothing is sent.
+    private let backendURL: () -> URL?
     private let session = URLSession(configuration: .default)
-    private var syncTimer: Timer?
     private let queue = DispatchQueue(label: "com.sidebrief.sync.engine", qos: .utility)
     private var isSyncing = false
 
     public init(
         store: LocalDatabaseStore = .shared,
-        backendBaseURL: URL = URL(string: "http://localhost:3100")!
+        backendURL: @escaping () -> URL? = { AppSettings.backendURL() }
     ) {
         self.store = store
-        self.backendBaseURL = backendBaseURL
-    }
-
-    public func setBackendURL(_ url: URL) {
-        queue.sync {
-            self.backendBaseURL = url
-        }
-    }
-
-    public func startPeriodicSync(interval: TimeInterval = 15.0) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return }
-            self.syncTimer?.invalidate()
-            self.syncTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-                Task {
-                    await self?.syncAll()
-                }
-            }
-        }
-    }
-
-    public func stopPeriodicSync() {
-        DispatchQueue.main.async {
-            self.syncTimer?.invalidate()
-            self.syncTimer = nil
-        }
+        self.backendURL = backendURL
     }
 
     public func syncAll(spaceId: String = "space-work") async {
@@ -51,6 +26,7 @@ public final class SyncEngine: ObservableObject, @unchecked Sendable {
     }
 
     public func syncPendingOutbox() async {
+        guard let backendBaseURL = backendURL() else { return }
         let shouldSync: Bool = queue.sync {
             if isSyncing { return false }
             isSyncing = true
@@ -104,9 +80,7 @@ public final class SyncEngine: ObservableObject, @unchecked Sendable {
                 ]}
             ]
 
-            let targetURL: URL = queue.sync {
-                self.backendBaseURL.appendingPathComponent("api/v1/sync")
-            }
+            let targetURL = backendBaseURL.appendingPathComponent("api/v1/sync")
 
             var request = URLRequest(url: targetURL)
             request.httpMethod = "POST"
@@ -130,6 +104,7 @@ public final class SyncEngine: ObservableObject, @unchecked Sendable {
 
     /// Uploads encrypted audio chunks to Cloudflare R2 bucket via backend storage grant
     public func syncPendingAudioChunks(spaceId: String = "space-work") async {
+        guard let backendBaseURL = backendURL() else { return }
         let pendingChunks = store.getPendingUploadChunks(limit: 10)
         guard !pendingChunks.isEmpty else {
             return
@@ -145,9 +120,7 @@ public final class SyncEngine: ObservableObject, @unchecked Sendable {
 
             store.updateChunkUploadState(id: chunk.id, state: .uploading)
 
-            let grantURL: URL = queue.sync {
-                self.backendBaseURL.appendingPathComponent("api/v1/storage/grant-upload")
-            }
+            let grantURL = backendBaseURL.appendingPathComponent("api/v1/storage/grant-upload")
 
             var grantReq = URLRequest(url: grantURL)
             grantReq.httpMethod = "POST"

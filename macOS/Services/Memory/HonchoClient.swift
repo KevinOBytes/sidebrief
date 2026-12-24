@@ -10,8 +10,7 @@ struct HonchoClient: Sendable {
     private let session: URLSession
 
     init(address: String, workspace: String, peer: String?, token: String?, session: URLSession = .shared) throws {
-        guard let url = URL(string: address), let host = url.host(percentEncoded: false), !host.isEmpty,
-              url.scheme == "https" || (url.scheme == "http" && Self.isThisMac(host)) else {
+        guard let url = URL(string: address), url.isSafeServiceAddress else {
             throw MemorySourceError.invalidAddress(address)
         }
         self.baseURL = url
@@ -19,11 +18,6 @@ struct HonchoClient: Sendable {
         self.peer = peer.flatMap { $0.isEmpty ? nil : $0 }
         self.token = token.flatMap { $0.isEmpty ? nil : $0 }
         self.session = session
-    }
-
-    /// Plain http would expose the token and the meeting's words on a network.
-    private static func isThisMac(_ host: String) -> Bool {
-        ["localhost", "127.0.0.1", "::1"].contains(host)
     }
 
     private struct Message: Decodable {

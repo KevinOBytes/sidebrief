@@ -49,7 +49,7 @@ struct AudioEngineTests {
             }
         }
 
-        let chunk = try await writer.appendAudioData(testPCM, sampleCount: 48000)
+        let chunk = try await writer.append(testPCM).first
         #expect(chunk != nil)
         guard let chunk = chunk else { return }
 
@@ -118,9 +118,9 @@ struct AudioEngineTests {
 
         // Write 3 chunks
         let pcm = Data(count: 48000) // 0.5s = 24000 samples = 48000 bytes
-        _ = try await writer.appendAudioData(pcm, sampleCount: 24000)
-        _ = try await writer.appendAudioData(pcm, sampleCount: 24000)
-        let chunk2 = try await writer.appendAudioData(pcm, sampleCount: 24000)
+        _ = try await writer.append(pcm)
+        _ = try await writer.append(pcm)
+        let chunk2 = try await writer.append(pcm).first
         #expect(chunk2?.sequenceNumber == 2)
 
         // Now simulate deleting chunk 1 to create an artificial gap on disk
@@ -130,9 +130,7 @@ struct AudioEngineTests {
 
         // Run recovery
         let (recovered, gaps) = try EncryptedChunkWriter.recoverChunks(
-            for: meetingId,
-            trackId: trackId,
-            journalDirectory: tempDir
+            in: tempDir.appendingPathComponent("Sidebrief/Journal/\(meetingId)/\(trackId)")
         )
 
         #expect(recovered.count == 2)
@@ -488,131 +486,5 @@ struct AudioEngineTests {
         #expect(upgradedSampleLength > initialSampleLength)
 
         diarization.endMeeting(meetingId: meetingId)
-    }
-
-    @Test("FullAudioRecordingStore Consolidates Multi-Track Encrypted Chunks into Master Stereo WAV")
-    func testFullAudioRecordingStoreConsolidation() async throws {
-        let meetingId = "test-consolidation-\(UUID().uuidString)"
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let tempRecordingsDir = tempDir.appendingPathComponent("Recordings", isDirectory: true)
-
-        let store = FullAudioRecordingStore(customRecordingsDirectory: tempRecordingsDir)
-
-        // 1. Create a mic chunk (440Hz tone, 1 sec)
-        let micWriter = try EncryptedChunkWriter(
-            meetingId: meetingId,
-            trackId: "track-mic-1",
-            journalDirectory: tempDir,
-            sampleRate: 48000.0,
-            channelCount: 1,
-            chunkDurationSeconds: 1.0
-        )
-        let sampleRate = 48000.0
-        var micPCM = Data(count: 48000 * 2)
-        micPCM.withUnsafeMutableBytes { ptr in
-            let s = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<48000 {
-                let t = Double(i) / sampleRate
-                s[i] = Int16(sin(2.0 * .pi * 440.0 * t) * 16000.0)
-            }
-        }
-        let micChunk = try await micWriter.appendAudioData(micPCM, sampleCount: 48000)!
-
-        // 2. Create a system chunk (880Hz tone, 1 sec starting at offset 1000ms)
-        let sysWriter = try EncryptedChunkWriter(
-            meetingId: meetingId,
-            trackId: "track-sys-1",
-            journalDirectory: tempDir,
-            sampleRate: 48000.0,
-            channelCount: 1,
-            chunkDurationSeconds: 1.0,
-            streamEpoch: micChunk.streamEpoch + 1000
-        )
-        var sysPCM = Data(count: 48000 * 2)
-        sysPCM.withUnsafeMutableBytes { ptr in
-            let s = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<48000 {
-                let t = Double(i) / sampleRate
-                s[i] = Int16(sin(2.0 * .pi * 880.0 * t) * 16000.0)
-            }
-        }
-        let sysChunk = try await sysWriter.appendAudioData(sysPCM, sampleCount: 48000)!
-
-        // 3. Consolidate into full master audio recording
-        let masterURL = try await store.consolidateRecording(
-            for: meetingId,
-            chunks: [micChunk, sysChunk]
-        )
-
-        #expect(FileManager.default.fileExists(atPath: masterURL.path))
-        #expect(store.hasRecording(for: meetingId))
-
-        // 4. Verify decoded audio file properties via AVFoundation
-        let audioFile = try AVAudioFile(forReading: masterURL)
-        #expect(audioFile.fileFormat.sampleRate == 48000.0)
-        #expect(audioFile.fileFormat.channelCount == 2) // Stereo
-        #expect(audioFile.length >= 48000)
-
-        // 5. Test getFullAudioData
-        let wavData = try await store.getFullAudioData(for: meetingId)
-        #expect(wavData.count > 44)
-        #expect(String(data: wavData.prefix(4), encoding: .ascii) == "RIFF")
-
-        // 6. Test delete
-        store.deleteRecording(for: meetingId)
-        #expect(!store.hasRecording(for: meetingId))
-
-        // Cleanup
-        try? FileManager.default.removeItem(at: tempDir)
-        AudioKeychainManager.shared.deleteKey(for: meetingId)
-    }
-
-    @Test("AudioPlaybackEngine Loads Master Audio and Responds to Seek")
-    func testAudioPlaybackEngineMasterAudio() async throws {
-        let meetingId = "test-playback-\(UUID().uuidString)"
-        let tempDir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        let tempRecordingsDir = tempDir.appendingPathComponent("Recordings", isDirectory: true)
-
-        let store = FullAudioRecordingStore(customRecordingsDirectory: tempRecordingsDir)
-
-        // Create 2 seconds of audio
-        let micWriter = try EncryptedChunkWriter(
-            meetingId: meetingId,
-            trackId: "track-mic-1",
-            journalDirectory: tempDir,
-            sampleRate: 48000.0,
-            channelCount: 1,
-            chunkDurationSeconds: 2.0
-        )
-        var pcm = Data(count: 96000 * 2)
-        pcm.withUnsafeMutableBytes { ptr in
-            let s = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<96000 {
-                s[i] = Int16(sin(Double(i) * 0.05) * 10000.0)
-            }
-        }
-        let chunk = try await micWriter.appendAudioData(pcm, sampleCount: 96000)!
-        let masterURL = try await store.consolidateRecording(for: meetingId, chunks: [chunk])
-
-        let playbackEngine = AudioPlaybackEngine()
-        playbackEngine.loadMeeting(
-            meetingId: meetingId,
-            micChunks: [chunk],
-            systemChunks: [],
-            masterAudioURL: masterURL
-        )
-
-        #expect(playbackEngine.state == .stopped)
-
-        // Test seek
-        try playbackEngine.seek(to: 500)
-        #expect(playbackEngine.state == .stopped)
-
-        playbackEngine.stop()
-
-        // Cleanup
-        store.deleteRecording(for: meetingId)
-        try? FileManager.default.removeItem(at: tempDir)
-        AudioKeychainManager.shared.deleteKey(for: meetingId)
     }
 }

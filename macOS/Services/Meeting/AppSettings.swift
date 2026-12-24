@@ -1,0 +1,88 @@
+import Foundation
+
+/// A language the app can translate into or listen for.
+public struct LanguageChoice: Identifiable, Hashable, Sendable {
+    /// The two-letter code that the transcription services use.
+    public let id: String
+    public let name: String
+
+    public static let all = [
+        ("ar", "Arabic"), ("zh", "Chinese"), ("cs", "Czech"), ("da", "Danish"), ("nl", "Dutch"), ("en", "English"),
+        ("fi", "Finnish"), ("fr", "French"), ("de", "German"), ("el", "Greek"), ("he", "Hebrew"), ("hi", "Hindi"),
+        ("hu", "Hungarian"), ("id", "Indonesian"), ("it", "Italian"), ("ja", "Japanese"), ("ko", "Korean"),
+        ("no", "Norwegian"), ("pl", "Polish"), ("pt", "Portuguese"), ("ro", "Romanian"), ("ru", "Russian"),
+        ("es", "Spanish"), ("sv", "Swedish"), ("tr", "Turkish"), ("uk", "Ukrainian"), ("vi", "Vietnamese")
+    ].map { LanguageChoice(id: $0.0, name: $0.1) }
+
+    public static func name(for id: String) -> String {
+        all.first { $0.id == id }?.name ?? id
+    }
+}
+
+/// The names under which settings are saved. Views read them with `@AppStorage`.
+public enum SettingsKey {
+    public static let userName = "user_name"
+    public static let transcription = "selected_stt_provider"
+    public static let spokenLanguage = "spoken_language"
+    public static let assistantProvider = "selected_llm_provider"
+    public static let customEndpoint = "custom_llm_url"
+    public static let suggestionInterval = "suggestion_interval_seconds"
+    public static let isTranslating = "live_translation_enabled"
+    public static let translationLanguage = "live_translation_language"
+    public static let backendAddress = "backend_api_url"
+    public static let hasCompletedOnboarding = "has_completed_onboarding"
+
+    public static func liveModel(_ provider: LLMProviderType) -> String { "live_model_\(provider.rawValue)" }
+    public static func summaryModel(_ provider: LLMProviderType) -> String { "summary_model_\(provider.rawValue)" }
+}
+
+/// The settings that a meeting needs, read when it starts and again when they change.
+public struct AppSettings: Sendable, Equatable {
+    public var userName: String
+    public var transcription: STTProviderType
+    /// Nil means the service detects the language.
+    public var spokenLanguage: String?
+    public var assistantProvider: LLMProviderType
+    public var customEndpoint: String
+    public var liveModel: String
+    public var summaryModel: String
+    public var suggestionInterval: TimeInterval
+    /// Nil means live translation is off.
+    public var translationLanguage: String?
+
+    public init(defaults: UserDefaults = .standard) {
+        func text(_ key: String) -> String {
+            (defaults.string(forKey: key) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        let fullName = NSFullUserName()
+        userName = [text(SettingsKey.userName), fullName, "User"].first { !$0.isEmpty } ?? "User"
+        transcription = STTProviderType(rawValue: text(SettingsKey.transcription)) ?? .appleSpeech
+        let spoken = text(SettingsKey.spokenLanguage)
+        spokenLanguage = spoken.isEmpty ? nil : spoken
+
+        let provider = LLMProviderType(rawValue: text(SettingsKey.assistantProvider)) ?? .openrouter
+        assistantProvider = provider
+        customEndpoint = text(SettingsKey.customEndpoint)
+        let live = text(SettingsKey.liveModel(provider))
+        liveModel = live.isEmpty ? ModelCatalog.defaultModel(for: provider) : live
+        let summary = text(SettingsKey.summaryModel(provider))
+        summaryModel = summary.isEmpty ? liveModel : summary
+
+        let interval = defaults.double(forKey: SettingsKey.suggestionInterval)
+        suggestionInterval = interval >= 5 ? interval : 10
+        let language = text(SettingsKey.translationLanguage)
+        translationLanguage = defaults.bool(forKey: SettingsKey.isTranslating) ? (language.isEmpty ? "en" : language) : nil
+    }
+
+    /// Where the optional Sidebrief server runs. Nothing is synced or checked until one is set.
+    public static func backendURL(defaults: UserDefaults = .standard) -> URL? {
+        guard AppDataLocation.isLive else { return nil }
+        let address = [
+            defaults.string(forKey: SettingsKey.backendAddress),
+            ProcessInfo.processInfo.environment["SIDEBRIEF_API_URL"]
+        ].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.first { !$0.isEmpty }
+        guard let address, let url = URL(string: address), url.isSafeServiceAddress else { return nil }
+        return url
+    }
+}

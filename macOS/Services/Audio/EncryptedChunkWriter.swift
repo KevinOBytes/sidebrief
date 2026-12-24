@@ -1,39 +1,28 @@
 import Foundation
 import CryptoKit
-import AVFoundation
 
 public actor EncryptedChunkWriter {
-    public struct ChunkMetadata: Codable, Sendable {
-        public let chunkId: String
-        public let meetingId: String
-        public let trackId: String
-        public let sequenceNumber: Int
-        public let streamEpoch: Int64
-        public let startOffsetMs: Int64
-        public let endOffsetMs: Int64
-        public let sampleCount: Int
-        public let byteCount: Int
-        public let checksumSha256: String
-        public let nonceHex: String
-        public let encryptedFileName: String
-        public let timestamp: Date
-    }
-
     private let meetingId: String
     private let trackId: String
     private let journalDirectory: URL
     private let sampleRate: Double
     private let channelCount: Int
-    private let chunkDurationSeconds: Double
+    private let streamEpoch: Int64
+    private let bytesPerChunk: Int
+    private let key: SymmetricKey
 
-    private var sequenceNumber: Int = 0
-    private var streamEpoch: Int64
-    private var currentAccumulator = Data()
-    private var currentChunkStartSample: Int64 = 0
-    private var totalSamplesRecorded: Int64 = 0
-    private var key: SymmetricKey
-
+    private var sequenceNumber = 0
+    private var pending = Data()
+    /// Where the pending audio starts on the meeting's clock.
+    private var pendingStartMs = 0.0
+    /// The size at which to try saving again after a failure.
+    private var nextAttemptSize: Int
     private var finalizedChunks: [AudioChunk] = []
+
+    /// A jump this large means a pause or lost audio. Smaller ones are only timing noise.
+    private static let largestDriftMs = 250.0
+    /// Audio is kept in memory for this long while the disk can't be written.
+    private static let longestBacklogSeconds = 300.0
 
     public init(
         meetingId: String,
@@ -48,139 +37,122 @@ public actor EncryptedChunkWriter {
         self.trackId = trackId
         self.sampleRate = sampleRate
         self.channelCount = channelCount
-        self.chunkDurationSeconds = chunkDurationSeconds
         self.streamEpoch = streamEpoch ?? Int64(Date().timeIntervalSince1970 * 1000)
+        self.bytesPerChunk = Int(sampleRate * chunkDurationSeconds) * 2 * channelCount
+        self.nextAttemptSize = bytesPerChunk
+        self.journalDirectory = journalDirectory ?? MeetingRecording.directory(for: meetingId)
+            .appendingPathComponent(trackId, isDirectory: true)
 
-        let baseDir = journalDirectory ?? AppDataLocation.directory
-            .appendingPathComponent("Journal/\(meetingId)/\(trackId)", isDirectory: true)
-        self.journalDirectory = baseDir
-
-        try FileManager.default.createDirectory(at: baseDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: self.journalDirectory, withIntermediateDirectories: true)
         self.key = try AudioKeychainManager.shared.getOrCreateKey(for: meetingId)
     }
 
-    /// Appends raw 16-bit PCM mono/stereo audio data from capture callback.
-    public func appendAudioData(_ pcmData: Data, sampleCount: Int) throws -> AudioChunk? {
-        currentAccumulator.append(pcmData)
-        totalSamplesRecorded += Int64(sampleCount)
-
-        let targetSamplesPerChunk = Int(sampleRate * chunkDurationSeconds)
-        let bytesPerSample = 2 * channelCount // 16-bit = 2 bytes per channel
-        let targetBytesPerChunk = targetSamplesPerChunk * bytesPerSample
-
-        if currentAccumulator.count >= targetBytesPerChunk {
-            return try finalizeCurrentChunk()
+    /// Adds 16-bit samples and returns the pieces that were saved.
+    /// - Parameter startMs: Where the samples start on the meeting's clock. Leave it out when they follow on directly.
+    public func append(_ pcm: Data, startMs: Double? = nil) throws -> [AudioChunk] {
+        var saved: [AudioChunk] = []
+        if let startMs, abs(startMs - pendingEndMs) > Self.largestDriftMs {
+            saved += try flush()
+            pendingStartMs = startMs
         }
-        return nil
+        pending.append(pcm)
+        if pending.count >= nextAttemptSize { saved += try flush() }
+        return saved
     }
 
-    /// Flushes any remaining audio samples and finalizes the last chunk.
-    public func flush() throws -> AudioChunk? {
-        guard !currentAccumulator.isEmpty else { return nil }
-        return try finalizeCurrentChunk()
+    /// Saves whatever is left. When that fails the audio stays in memory for the next try.
+    public func flush() throws -> [AudioChunk] {
+        guard !pending.isEmpty else { return [] }
+        do {
+            let chunk = try save(pending, startMs: pendingStartMs)
+            pendingStartMs = pendingEndMs
+            pending = Data()
+            nextAttemptSize = bytesPerChunk
+            return [chunk]
+        } catch {
+            nextAttemptSize = pending.count + bytesPerChunk
+            if durationMs(of: pending) > Self.longestBacklogSeconds * 1_000 {
+                pendingStartMs = pendingEndMs
+                pending = Data()
+                nextAttemptSize = bytesPerChunk
+            }
+            throw error
+        }
     }
 
-    private func finalizeCurrentChunk() throws -> AudioChunk {
-        let pcmData = currentAccumulator
-        currentAccumulator = Data()
+    private var pendingEndMs: Double { pendingStartMs + durationMs(of: pending) }
 
-        let bytesPerSample = 2 * channelCount
-        let sampleCount = pcmData.count / bytesPerSample
-        let startMs = Int64(Double(currentChunkStartSample) / sampleRate * 1000.0)
-        let endMs = Int64(Double(currentChunkStartSample + Int64(sampleCount)) / sampleRate * 1000.0)
-        currentChunkStartSample += Int64(sampleCount)
+    private func durationMs(of pcm: Data) -> Double {
+        Double(pcm.count / (2 * channelCount)) / sampleRate * 1_000
+    }
 
-        // Prepend valid 44-byte WAV header so each finalized chunk is independently decodable
-        let wavData = Self.createWavData(fromPCM: pcmData, sampleRate: Int(sampleRate), channelCount: channelCount)
-
-        // Generate unique AES-GCM nonce (12 bytes)
+    private func save(_ pcm: Data, startMs: Double) throws -> AudioChunk {
+        // Each piece is a complete WAV file, so it can be opened on its own.
+        let wav = Self.createWavData(fromPCM: pcm, sampleRate: Int(sampleRate), channelCount: channelCount)
         let nonce = AES.GCM.Nonce()
-        let nonceHex = nonce.withUnsafeBytes { $0.map { String(format: "%02hhx", $0) }.joined() }
-
-        // Encrypt with AES-GCM authenticated encryption
-        let sealedBox = try AES.GCM.seal(wavData, using: key, nonce: nonce)
-        guard let combinedEncryptedData = sealedBox.combined else {
-            throw NSError(domain: "SidebriefAudio", code: 101, userInfo: [NSLocalizedDescriptionKey: "Failed to create AES-GCM sealed box"])
+        guard let encrypted = try AES.GCM.seal(wav, using: key, nonce: nonce).combined else {
+            throw CocoaError(.fileWriteUnknown)
         }
-
-        // Compute SHA-256 checksum
-        let sha256Digest = SHA256.hash(data: combinedEncryptedData)
-        let checksumHex = sha256Digest.map { String(format: "%02hhx", $0) }.joined()
-
-        let chunkId = UUID().uuidString
-        let fileName = String(format: "chunk_%06d_%@.enc", sequenceNumber, chunkId)
-        let fileURL = journalDirectory.appendingPathComponent(fileName)
-
-        try combinedEncryptedData.write(to: fileURL, options: .atomic)
+        let id = UUID().uuidString
+        let fileURL = journalDirectory.appendingPathComponent(String(format: "chunk_%06d_%@.enc", sequenceNumber, id))
+        try encrypted.write(to: fileURL, options: .atomic)
 
         let chunk = AudioChunk(
-            id: chunkId,
+            id: id,
             trackId: trackId,
             meetingId: meetingId,
             sequenceNumber: sequenceNumber,
             streamEpoch: streamEpoch,
-            startOffsetMs: startMs,
-            endOffsetMs: endMs,
-            sampleCount: sampleCount,
-            byteCount: combinedEncryptedData.count,
-            checksumSha256: checksumHex,
-            encryptionKeyVersion: 1,
-            encryptionNonceHex: nonceHex,
-            localEncryptedFilePath: fileURL.path,
-            remoteObjectKey: nil,
-            uploadState: .localOnly,
-            createdAt: Date()
+            startOffsetMs: Int64(startMs),
+            endOffsetMs: Int64(startMs + durationMs(of: pcm)),
+            sampleCount: pcm.count / (2 * channelCount),
+            byteCount: encrypted.count,
+            checksumSha256: Self.hex(SHA256.hash(data: encrypted)),
+            encryptionNonceHex: Self.hex(nonce),
+            localEncryptedFilePath: fileURL.path
         )
-
         sequenceNumber += 1
         finalizedChunks.append(chunk)
-        try updateManifest()
-
+        try appendToManifest(chunk)
         return chunk
     }
 
-    private func updateManifest() throws {
-        let manifestURL = journalDirectory.appendingPathComponent("manifest.json")
-        let data = try JSONEncoder().encode(finalizedChunks)
-        try data.write(to: manifestURL, options: .atomic)
+    /// One line for each piece, so that a long meeting doesn't rewrite a growing file every two seconds.
+    private func appendToManifest(_ chunk: AudioChunk) throws {
+        let line = try JSONEncoder().encode(chunk) + Data("\n".utf8)
+        let url = journalDirectory.appendingPathComponent(Self.manifestName)
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return try line.write(to: url, options: .atomic)
+        }
+        let file = try FileHandle(forWritingTo: url)
+        defer { try? file.close() }
+        try file.seekToEnd()
+        try file.write(contentsOf: line)
+    }
+
+    private static let manifestName = "manifest.jsonl"
+
+    private static func hex(_ bytes: some Sequence<UInt8>) -> String {
+        bytes.map { String(format: "%02hhx", $0) }.joined()
     }
 
     public func getFinalizedChunks() -> [AudioChunk] {
-        return finalizedChunks
+        finalizedChunks
     }
 
-    /// Crash recovery: loads existing manifest and validates files on disk, detecting any sequence gaps.
-    public static func recoverChunks(for meetingId: String, trackId: String, journalDirectory: URL) throws -> (recovered: [AudioChunk], gaps: [Int]) {
-        let dir = journalDirectory.appendingPathComponent("Sidebrief/Journal/\(meetingId)/\(trackId)")
-        let manifestURL = dir.appendingPathComponent("manifest.json")
+    /// Reads the manifest in a track's folder and lists the pieces that are there and the numbers that are missing.
+    public static func recoverChunks(in directory: URL) throws -> (recovered: [AudioChunk], gaps: [Int]) {
+        let url = directory.appendingPathComponent(manifestName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return ([], []) }
 
-        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
-            return ([], [])
-        }
-
-        let data = try Data(contentsOf: manifestURL)
-        let chunks = try JSONDecoder().decode([AudioChunk].self, from: data)
-
-        // Validate chunks exist on disk and identify sequence gaps
-        var validChunks: [AudioChunk] = []
-        var gaps: [Int] = []
-        var expectedSeq = 0
-
-        for chunk in chunks.sorted(by: { $0.sequenceNumber < $1.sequenceNumber }) {
-            while expectedSeq < chunk.sequenceNumber {
-                gaps.append(expectedSeq)
-                expectedSeq += 1
-            }
-
-            if FileManager.default.fileExists(atPath: chunk.localEncryptedFilePath) {
-                validChunks.append(chunk)
-            } else {
-                gaps.append(chunk.sequenceNumber)
-            }
-            expectedSeq = chunk.sequenceNumber + 1
-        }
-
-        return (validChunks, gaps)
+        // A crash can cut the last line short, so skip lines that don't decode.
+        let chunks = try Data(contentsOf: url).split(separator: UInt8(ascii: "\n"))
+            .compactMap { try? JSONDecoder().decode(AudioChunk.self, from: Data($0)) }
+            .filter { FileManager.default.fileExists(atPath: $0.localEncryptedFilePath) }
+            .sorted { $0.sequenceNumber < $1.sequenceNumber }
+        let present = Set(chunks.map(\.sequenceNumber))
+        let gaps = (0..<((present.max() ?? -1) + 1)).filter { !present.contains($0) }
+        return (chunks, gaps)
     }
 
     /// Decrypts a chunk file and returns the plaintext WAV audio data.
@@ -193,34 +165,31 @@ public actor EncryptedChunkWriter {
         return decryptedWav
     }
 
-    /// Creates a 44-byte standard RIFF WAV header for 16-bit LPCM.
-    public static func createWavData(fromPCM pcmData: Data, sampleRate: Int, channelCount: Int) -> Data {
-        var data = Data()
-        let totalDataLen = pcmData.count
-        let totalAudioLen = totalDataLen + 36
-        let byteRate = sampleRate * channelCount * 2
-        let blockAlign = channelCount * 2
+    static func createWavData(fromPCM pcm: Data, sampleRate: Int, channelCount: Int) -> Data {
+        wavHeader(dataSize: pcm.count, sampleRate: sampleRate, channelCount: channelCount) + pcm
+    }
 
-        // "RIFF" chunk
-        data.append(contentsOf: [0x52, 0x49, 0x46, 0x46]) // "RIFF"
-        data.append(contentsOf: withUnsafeBytes(of: UInt32(totalAudioLen).littleEndian) { Array($0) })
-        data.append(contentsOf: [0x57, 0x41, 0x56, 0x45]) // "WAVE"
-
-        // "fmt " chunk
-        data.append(contentsOf: [0x66, 0x6D, 0x74, 0x20]) // "fmt "
-        data.append(contentsOf: withUnsafeBytes(of: UInt32(16).littleEndian) { Array($0) }) // Subchunk1Size (16 for PCM)
-        data.append(contentsOf: withUnsafeBytes(of: UInt16(1).littleEndian) { Array($0) }) // AudioFormat (1 for PCM)
-        data.append(contentsOf: withUnsafeBytes(of: UInt16(channelCount).littleEndian) { Array($0) })
-        data.append(contentsOf: withUnsafeBytes(of: UInt32(sampleRate).littleEndian) { Array($0) })
-        data.append(contentsOf: withUnsafeBytes(of: UInt32(byteRate).littleEndian) { Array($0) })
-        data.append(contentsOf: withUnsafeBytes(of: UInt16(blockAlign).littleEndian) { Array($0) })
-        data.append(contentsOf: withUnsafeBytes(of: UInt16(16).littleEndian) { Array($0) }) // BitsPerSample (16)
-
-        // "data" chunk
-        data.append(contentsOf: [0x64, 0x61, 0x74, 0x61]) // "data"
-        data.append(contentsOf: withUnsafeBytes(of: UInt32(totalDataLen).littleEndian) { Array($0) })
-        data.append(pcmData)
-
-        return data
+    /// The standard 44-byte header for 16-bit WAV audio.
+    static func wavHeader(dataSize: Int, sampleRate: Int, channelCount: Int) -> Data {
+        var header = Data()
+        func append(_ text: String) { header.append(contentsOf: text.utf8) }
+        func append(_ value: some FixedWidthInteger) {
+            withUnsafeBytes(of: value.littleEndian) { header.append(contentsOf: $0) }
+        }
+        let bytesPerFrame = channelCount * 2
+        append("RIFF")
+        append(UInt32(clamping: dataSize + 36))
+        append("WAVE")
+        append("fmt ")
+        append(UInt32(16)) // Size of this block
+        append(UInt16(1)) // Uncompressed
+        append(UInt16(channelCount))
+        append(UInt32(sampleRate))
+        append(UInt32(sampleRate * bytesPerFrame))
+        append(UInt16(bytesPerFrame))
+        append(UInt16(16)) // Bits for each sample
+        append("data")
+        append(UInt32(clamping: dataSize))
+        return header
     }
 }

@@ -45,7 +45,7 @@ public final class LicenseManager: ObservableObject {
         self.activationDate = storedActivated
 
         if !storedKey.isEmpty {
-            self.statusMessage = "✓ Active License"
+            self.statusMessage = "Active License"
         }
     }
 
@@ -60,10 +60,9 @@ public final class LicenseManager: ObservableObject {
         self.isValidating = true
         self.statusMessage = "Activating license..."
 
-        let serverUrl = resolveApiBaseUrl()
-        guard let url = URL(string: "\(serverUrl)/api/v1/license/activate") else {
+        guard let url = AppSettings.backendURL()?.appendingPathComponent("api/v1/license/activate") else {
             self.isValidating = false
-            self.statusMessage = "Invalid activation server URL."
+            self.statusMessage = "Add your Sidebrief server's address first."
             return false
         }
 
@@ -94,7 +93,7 @@ public final class LicenseManager: ObservableObject {
                 self.licenseKey = cleanKey
                 self.licenseeEmail = licEmail
                 self.activationDate = Date()
-                self.statusMessage = "✓ License activated successfully!"
+                self.statusMessage = "License activated successfully!"
 
                 UserDefaults.standard.set(cleanKey, forKey: licenseKeyStorageKey)
                 UserDefaults.standard.set(licEmail, forKey: licenseeEmailStorageKey)
@@ -110,23 +109,6 @@ public final class LicenseManager: ObservableObject {
                 return false
             }
         } catch {
-            // Offline fallback / grace: If key matches valid syntax (SB-XXXX-XXXX-XXXX-XXXX), enable grace period
-            if cleanKey.hasPrefix("SB-") && cleanKey.count >= 16 {
-                self.isLicensed = true
-                self.licenseKey = cleanKey
-                self.licenseeEmail = email ?? "offline@licensed.user"
-                self.activationDate = Date()
-                self.statusMessage = "✓ Verified (Offline Grace Mode)"
-
-                UserDefaults.standard.set(cleanKey, forKey: licenseKeyStorageKey)
-                UserDefaults.standard.set(email ?? "offline@licensed.user", forKey: licenseeEmailStorageKey)
-                UserDefaults.standard.set(true, forKey: isLicensedStorageKey)
-                UserDefaults.standard.set(Date(), forKey: activatedAtStorageKey)
-
-                self.isValidating = false
-                return true
-            }
-
             self.statusMessage = "Connection error: Unable to reach activation server."
             self.isValidating = false
             return false
@@ -162,18 +144,6 @@ public final class LicenseManager: ObservableObject {
         UserDefaults.standard.removeObject(forKey: licenseeEmailStorageKey)
         UserDefaults.standard.removeObject(forKey: isLicensedStorageKey)
         UserDefaults.standard.removeObject(forKey: activatedAtStorageKey)
-    }
-
-    private func resolveApiBaseUrl() -> String {
-        // Nothing listens on this port, so a test run can't send this Mac's hardware ID anywhere.
-        guard AppDataLocation.isLive else { return "http://127.0.0.1:9" }
-        if let custom = UserDefaults.standard.string(forKey: "backend_api_url"), !custom.isEmpty {
-            return custom
-        }
-        if let env = ProcessInfo.processInfo.environment["SIDEBRIEF_API_URL"], !env.isEmpty {
-            return env
-        }
-        return "http://localhost:3100"
     }
 
     public static func getHardwareUUID() -> String {

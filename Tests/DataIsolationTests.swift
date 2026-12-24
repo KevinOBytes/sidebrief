@@ -13,8 +13,10 @@ struct DataIsolationTests {
         #expect(AppDataLocation.isLive == false)
         #expect(!AppDataLocation.directory.path.hasPrefix(support.path))
         #expect(AppDataLocation.directory == AppDataLocation.directory)
-        #expect(FullAudioRecordingStore.shared.recordingsDirectory.path.hasPrefix(AppDataLocation.directory.path))
+        #expect(MeetingRecording.directory(for: "any").path.hasPrefix(AppDataLocation.directory.path))
         #expect(AppDataLocation.secretStorage(service: "test") is InMemorySecretStorage)
+
+        #expect(AppSettings.backendURL() == nil)
 
         _ = LocalDatabaseStore.shared
         let database = AppDataLocation.directory.appendingPathComponent("sidebrief_local.sqlite")

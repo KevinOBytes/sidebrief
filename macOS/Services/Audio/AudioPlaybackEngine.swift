@@ -1,4 +1,3 @@
-import Foundation
 import AVFoundation
 import CryptoKit
 
@@ -8,266 +7,150 @@ public enum PlaybackState: Sendable {
     case paused
 }
 
-public protocol AudioPlaybackEngineDelegate: AnyObject, Sendable {
-    func audioPlaybackEngine(_ engine: AudioPlaybackEngine, didUpdateOffsetMs offsetMs: Int64)
-    func audioPlaybackEngine(_ engine: AudioPlaybackEngine, didChangeState state: PlaybackState)
-}
+/// Plays a meeting straight from its encrypted pieces, a few seconds at a time, so that no unencrypted copy is saved.
+@MainActor
+public final class AudioPlaybackEngine {
+    public private(set) var state = PlaybackState.stopped
+    public private(set) var positionMs: Int64 = 0
+    public private(set) var durationMs: Int64 = 0
+    /// Called whenever the state or the position changes.
+    public var onChange: ((PlaybackState, Int64) -> Void)?
 
-public final class AudioPlaybackEngine: @unchecked Sendable {
-    public private(set) var state: PlaybackState = .stopped
-    public weak var delegate: AudioPlaybackEngineDelegate?
-
-    public var micVolume: Float = 1.0 {
-        didSet { micPlayerNode.volume = isMicMuted ? 0.0 : micVolume }
-    }
-    public var systemVolume: Float = 1.0 {
-        didSet { systemPlayerNode.volume = isSystemMuted ? 0.0 : systemVolume }
-    }
-    public var isMicMuted: Bool = false {
-        didSet { micPlayerNode.volume = isMicMuted ? 0.0 : micVolume }
-    }
-    public var isSystemMuted: Bool = false {
-        didSet { systemPlayerNode.volume = isSystemMuted ? 0.0 : systemVolume }
+    private struct Side {
+        let node = AVAudioPlayerNode()
+        var chunks: [AudioChunk] = []
+        var nextIndex = 0
     }
 
-    private let audioEngine = AVAudioEngine()
-    private let micPlayerNode = AVAudioPlayerNode()
-    private let systemPlayerNode = AVAudioPlayerNode()
-    private let mixerNode = AVAudioMixerNode()
-
+    private let engine = AVAudioEngine()
+    private let format = AVAudioFormat(standardFormatWithSampleRate: AudioCaptureService.sampleRate, channels: 1)!
+    private var sides = [Side(), Side()]
     private var meetingId: String?
-    private var micChunks: [AudioChunk] = []
-    private var systemChunks: [AudioChunk] = []
-    private var currentPositionMs: Int64 = 0
-    private var totalDurationMs: Int64 = 0
+    private var key: SymmetricKey?
+    /// Where the players' own clocks started.
+    private var baseMs: Int64 = 0
+    private var ticker: Task<Void, Never>?
 
-    private var masterAudioFile: AVAudioFile?
-    private var masterAudioURL: URL?
-
-    private var timer: Timer?
-    private let lock = NSLock()
+    private static let lookaheadMs: Int64 = 15_000
+    private static let framesPerMs = Int64(AudioCaptureService.sampleRate / 1_000)
 
     public init() {
-        audioEngine.attach(micPlayerNode)
-        audioEngine.attach(systemPlayerNode)
-        audioEngine.attach(mixerNode)
-
-        let format = AVAudioFormat(standardFormatWithSampleRate: 48000.0, channels: 2)!
-        audioEngine.connect(micPlayerNode, to: mixerNode, format: format)
-        audioEngine.connect(systemPlayerNode, to: mixerNode, format: format)
-        audioEngine.connect(mixerNode, to: audioEngine.mainMixerNode, format: format)
+        for side in sides {
+            engine.attach(side.node)
+            engine.connect(side.node, to: engine.mainMixerNode, format: format)
+        }
     }
 
-    /// Load a meeting for playback, configuring master audio or individual chunks.
-    public func loadMeeting(
-        meetingId: String,
-        micChunks: [AudioChunk] = [],
-        systemChunks: [AudioChunk] = [],
-        masterAudioURL: URL? = nil
-    ) {
-        lock.lock()
-        defer { lock.unlock() }
-
+    public func load(meetingId: String, chunks: [AudioChunk]) {
+        stop()
         self.meetingId = meetingId
-        self.micChunks = micChunks.sorted(by: { $0.startOffsetMs < $1.startOffsetMs })
-        self.systemChunks = systemChunks.sorted(by: { $0.startOffsetMs < $1.startOffsetMs })
-        self.currentPositionMs = 0
-
-        // Reset player nodes
-        micPlayerNode.stop()
-        systemPlayerNode.stop()
-        state = .stopped
-
-        let candidateURL = masterAudioURL ?? FullAudioRecordingStore.shared.recordingURL(for: meetingId)
-        if FileManager.default.fileExists(atPath: candidateURL.path),
-           let file = try? AVAudioFile(forReading: candidateURL) {
-            self.masterAudioURL = candidateURL
-            self.masterAudioFile = file
-            let durationSeconds = Double(file.length) / file.fileFormat.sampleRate
-            self.totalDurationMs = Int64(durationSeconds * 1000.0)
-        } else {
-            self.masterAudioURL = nil
-            self.masterAudioFile = nil
-            let all = micChunks + systemChunks
-            self.totalDurationMs = all.map { $0.endOffsetMs }.max() ?? 0
-        }
+        key = nil
+        let sorted = chunks.sorted { $0.startOffsetMs < $1.startOffsetMs }
+        sides[0].chunks = sorted.filter(MeetingRecording.isMicrophone)
+        sides[1].chunks = sorted.filter { !MeetingRecording.isMicrophone($0) }
+        durationMs = chunks.map(\.endOffsetMs).max() ?? 0
     }
 
-    /// Plays audio from the current position or resumes if paused.
     public func play() throws {
-        lock.lock()
-        defer { lock.unlock() }
-
-        guard state != .playing else { return }
-
-        if !audioEngine.isRunning {
-            try audioEngine.start()
-        }
-
-        if let audioFile = masterAudioFile {
-            if state == .stopped {
-                systemPlayerNode.stop()
-                systemPlayerNode.scheduleFile(audioFile, at: nil) { [weak self] in
-                    guard let self = self else { return }
-                    DispatchQueue.main.async {
-                        if self.state == .playing {
-                            self.stop()
-                        }
-                    }
-                }
-            }
-            systemPlayerNode.play()
-        } else {
-            if state == .stopped {
-                scheduleChunksFromOffset(currentPositionMs)
-            }
-            micPlayerNode.play()
-            systemPlayerNode.play()
-        }
-
+        guard state != .playing, let meetingId else { return }
+        guard durationMs > 0 else { throw RecordingError.empty }
+        if key == nil { key = try AudioKeychainManager.shared.existingKey(for: meetingId) }
+        if !engine.isRunning { try engine.start() }
+        if state == .stopped { prepare(at: positionMs) }
+        sides.forEach { $0.node.play() }
         state = .playing
-
-        DispatchQueue.main.async {
-            self.startProgressTimer()
-            self.delegate?.audioPlaybackEngine(self, didChangeState: .playing)
-        }
+        startTicker()
+        onChange?(state, positionMs)
     }
 
     public func pause() {
-        lock.lock()
-        defer { lock.unlock() }
-
         guard state == .playing else { return }
-
-        micPlayerNode.pause()
-        systemPlayerNode.pause()
+        updatePosition()
+        ticker?.cancel()
+        sides.forEach { $0.node.pause() }
         state = .paused
-
-        DispatchQueue.main.async {
-            self.stopProgressTimer()
-            self.delegate?.audioPlaybackEngine(self, didChangeState: .paused)
-        }
+        onChange?(state, positionMs)
     }
 
     public func stop() {
-        lock.lock()
-        defer { lock.unlock() }
-
-        micPlayerNode.stop()
-        systemPlayerNode.stop()
+        ticker?.cancel()
+        sides.forEach { $0.node.stop() }
         state = .stopped
-        currentPositionMs = 0
-
-        DispatchQueue.main.async {
-            self.stopProgressTimer()
-            self.delegate?.audioPlaybackEngine(self, didChangeState: .stopped)
-            self.delegate?.audioPlaybackEngine(self, didUpdateOffsetMs: 0)
-        }
+        positionMs = 0
+        onChange?(state, positionMs)
     }
 
-    /// Seeks playback to a specific offset in milliseconds (e.g. from clicking a transcript segment).
     public func seek(to offsetMs: Int64) throws {
-        lock.lock()
-        defer { lock.unlock() }
+        let wasPlaying = state == .playing
+        ticker?.cancel()
+        sides.forEach { $0.node.stop() }
+        state = .stopped
+        positionMs = min(max(0, offsetMs), durationMs)
+        onChange?(state, positionMs)
+        if wasPlaying { try play() }
+    }
 
-        let wasPlaying = (state == .playing)
-        micPlayerNode.stop()
-        systemPlayerNode.stop()
+    // MARK: - Scheduling
 
-        currentPositionMs = max(0, offsetMs)
+    private func prepare(at offsetMs: Int64) {
+        baseMs = offsetMs
+        for index in sides.indices {
+            sides[index].node.stop()
+            sides[index].nextIndex = sides[index].chunks.firstIndex { $0.endOffsetMs > offsetMs } ?? sides[index].chunks.count
+        }
+        scheduleAhead()
+    }
 
-        if let audioFile = masterAudioFile {
-            let sampleRate = audioFile.fileFormat.sampleRate
-            let startFrame = AVAudioFramePosition(Double(currentPositionMs) / 1000.0 * sampleRate)
-            if startFrame < audioFile.length {
-                let frameCount = AVAudioFrameCount(audioFile.length - startFrame)
-                systemPlayerNode.scheduleSegment(audioFile, startingFrame: startFrame, frameCount: frameCount, at: nil) { [weak self] in
-                    guard let self = self else { return }
-                    DispatchQueue.main.async {
-                        if self.state == .playing {
-                            self.stop()
-                        }
-                    }
+    private func scheduleAhead() {
+        guard let key else { return }
+        for index in sides.indices {
+            while sides[index].nextIndex < sides[index].chunks.count {
+                let chunk = sides[index].chunks[sides[index].nextIndex]
+                guard chunk.startOffsetMs < positionMs + Self.lookaheadMs else { break }
+                sides[index].nextIndex += 1
+                // A piece that can't be read stays silent, and the rest still plays at the right time.
+                guard let samples = try? MeetingRecording.samples(of: chunk, key: key) else { continue }
+                let skip = Int(max(0, baseMs - chunk.startOffsetMs) * Self.framesPerMs)
+                guard let buffer = buffer(samples.dropFirst(skip)) else { continue }
+                let start = max(0, chunk.startOffsetMs - baseMs) * Self.framesPerMs
+                sides[index].node.scheduleBuffer(
+                    buffer,
+                    at: AVAudioTime(sampleTime: start, atRate: format.sampleRate),
+                    completionHandler: nil
+                )
+            }
+        }
+    }
+
+    private func buffer(_ samples: ArraySlice<Int16>) -> AVAudioPCMBuffer? {
+        guard !samples.isEmpty,
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)),
+              let output = buffer.floatChannelData?[0] else { return nil }
+        buffer.frameLength = AVAudioFrameCount(samples.count)
+        for (index, sample) in samples.enumerated() { output[index] = Float(sample) / 32_768 }
+        return buffer
+    }
+
+    private func updatePosition() {
+        let node = sides[0].node
+        guard let rendered = node.lastRenderTime, let time = node.playerTime(forNodeTime: rendered) else { return }
+        positionMs = min(durationMs, baseMs + max(0, Int64(Double(time.sampleTime) / time.sampleRate * 1_000)))
+    }
+
+    private func startTicker() {
+        ticker?.cancel()
+        ticker = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(100))
+                guard !Task.isCancelled, let self else { return }
+                self.updatePosition()
+                if self.positionMs >= self.durationMs {
+                    self.stop()
+                    return
                 }
-            }
-        } else {
-            scheduleChunksFromOffset(currentPositionMs)
-        }
-
-        if wasPlaying {
-            if !audioEngine.isRunning {
-                try audioEngine.start()
-            }
-            if masterAudioFile != nil {
-                systemPlayerNode.play()
-            } else {
-                micPlayerNode.play()
-                systemPlayerNode.play()
-            }
-            state = .playing
-        }
-
-        DispatchQueue.main.async {
-            self.delegate?.audioPlaybackEngine(self, didUpdateOffsetMs: self.currentPositionMs)
-        }
-    }
-
-    // MARK: - Private Helpers
-
-    private func scheduleChunksFromOffset(_ offsetMs: Int64) {
-        guard let mId = meetingId, let key = try? AudioKeychainManager.shared.existingKey(for: mId) else { return }
-
-        // Schedule mic chunks
-        for chunk in micChunks where chunk.endOffsetMs > offsetMs {
-            if let wavData = try? EncryptedChunkWriter.decryptChunk(chunk: chunk, key: key) {
-                scheduleWavDataInMemory(wavData, on: micPlayerNode)
+                self.scheduleAhead()
+                self.onChange?(self.state, self.positionMs)
             }
         }
-
-        // Schedule system chunks
-        for chunk in systemChunks where chunk.endOffsetMs > offsetMs {
-            if let wavData = try? EncryptedChunkWriter.decryptChunk(chunk: chunk, key: key) {
-                scheduleWavDataInMemory(wavData, on: systemPlayerNode)
-            }
-        }
-    }
-
-    private func scheduleWavDataInMemory(_ data: Data, on node: AVAudioPlayerNode) {
-        guard data.count > 44 else { return }
-        let pcmData = data.subdata(in: 44..<data.count)
-        let sampleCount = pcmData.count / 2
-        guard sampleCount > 0 else { return }
-
-        guard let format = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 48000.0, channels: 1, interleaved: true),
-              let pcmBuffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(sampleCount)) else {
-            return
-        }
-        pcmBuffer.frameLength = AVAudioFrameCount(sampleCount)
-
-        pcmData.withUnsafeBytes { rawPtr in
-            if let base = rawPtr.baseAddress, let channelData = pcmBuffer.int16ChannelData {
-                memcpy(channelData[0], base, pcmData.count)
-            }
-        }
-
-        node.scheduleBuffer(pcmBuffer, at: nil)
-    }
-
-    private func startProgressTimer() {
-        timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            guard let self = self, self.state == .playing else { return }
-            self.currentPositionMs += 100
-            if self.totalDurationMs > 0 && self.currentPositionMs >= self.totalDurationMs {
-                self.stop()
-            } else {
-                self.delegate?.audioPlaybackEngine(self, didUpdateOffsetMs: self.currentPositionMs)
-            }
-        }
-    }
-
-    private func stopProgressTimer() {
-        timer?.invalidate()
-        timer = nil
     }
 }

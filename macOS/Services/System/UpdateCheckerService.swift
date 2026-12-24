@@ -24,16 +24,11 @@ public final class UpdateCheckerService: ObservableObject {
 
     /// Performs an update check against the backend endpoint.
     public func checkForUpdates(userInitiated: Bool = false) async {
-        guard !isChecking else { return }
+        guard !isChecking, let server = AppSettings.backendURL() else { return }
         self.isChecking = true
         self.statusMessage = "Checking for updates..."
-
-        let serverUrl = resolveApiBaseUrl()
-        guard let url = URL(string: "\(serverUrl)/api/v1/updates/check?version=\(currentVersion)") else {
-            self.isChecking = false
-            self.statusMessage = "Invalid update server URL."
-            return
-        }
+        let url = server.appendingPathComponent("api/v1/updates/check")
+            .appending(queryItems: [URLQueryItem(name: "version", value: currentVersion)])
 
         do {
             var request = URLRequest(url: url)
@@ -79,12 +74,8 @@ public final class UpdateCheckerService: ObservableObject {
 
     /// Triggers download of the latest release DMG.
     public func downloadUpdate() {
-        guard let url = URL(string: downloadUrl) else {
-            if let fallback = URL(string: "\(resolveApiBaseUrl())/downloads/Sidebrief.dmg") {
-                NSWorkspace.shared.open(fallback)
-            }
-            return
-        }
+        // Only a web page may be opened: the address comes from the server.
+        guard let url = URL(string: downloadUrl), url.isSafeServiceAddress else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -103,15 +94,5 @@ public final class UpdateCheckerService: ObservableObject {
             if r < l { return false }
         }
         return false
-    }
-
-    private func resolveApiBaseUrl() -> String {
-        if let custom = UserDefaults.standard.string(forKey: "backend_api_url"), !custom.isEmpty {
-            return custom
-        }
-        if let env = ProcessInfo.processInfo.environment["SIDEBRIEF_API_URL"], !env.isEmpty {
-            return env
-        }
-        return "http://localhost:3100"
     }
 }

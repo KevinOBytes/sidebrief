@@ -1,0 +1,108 @@
+import SwiftUI
+
+/// Spaces keep kinds of meetings apart: each has its own instructions, words, people, facts and memory.
+struct SpaceSettings: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var selected: String?
+
+    var body: some View {
+        HSplitView {
+            VStack(spacing: 0) {
+                List(model.spaces, selection: $selected) { Text($0.name).tag($0.id) }
+                Divider()
+                Button("New space", systemImage: "plus") {
+                    let space = ContextSpace(name: "New space", allowedProviders: ContextSpace.defaultSpaces[0].allowedProviders)
+                    model.save(space)
+                    selected = space.id
+                }
+                .buttonStyle(.borderless)
+                .padding(8)
+            }
+            .frame(minWidth: 150, idealWidth: 160, maxWidth: 220)
+
+            if let space = model.spaces.first(where: { $0.id == selected }) {
+                SpaceEditor(space: space).id(space.id)
+            } else {
+                Text("Choose a space").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .onAppear { selected = selected ?? model.activeSpace.id }
+    }
+}
+
+private struct SpaceEditor: View {
+    @EnvironmentObject private var model: AppModel
+    @State var space: ContextSpace
+    @State private var words: [CustomVocabularyItem] = []
+    @State private var newWord = ""
+    @State private var asksToDelete = false
+
+    private static let providers = [
+        ("elevenlabs", "ElevenLabs"), ("openrouter", "OpenRouter"), ("openai", "OpenAI"), ("anthropic", "Anthropic")
+    ]
+
+    var body: some View {
+        Form {
+            TextField("Name", text: $space.name)
+            Section {
+                TextField("Instructions", text: $space.customPrompt, axis: .vertical).lineLimit(3...8)
+            } footer: {
+                Text("What the assistant should know about you and these meetings, and how it should answer.").foregroundStyle(.secondary)
+            }
+            Section("Services this space may use") {
+                ForEach(Self.providers, id: \.0) { id, name in
+                    Toggle(name, isOn: Binding(
+                        get: { space.allowedProviders.contains(id) },
+                        set: { isOn in
+                            space.allowedProviders.removeAll { $0 == id }
+                            if isOn { space.allowedProviders.append(id) }
+                        }
+                    ))
+                }
+            }
+            Section {
+                ForEach(words) { word in
+                    LabeledContent(word.phrase) {
+                        Button("Remove", systemImage: "minus.circle") {
+                            model.store.deleteVocabularyItem(id: word.id)
+                            loadWords()
+                        }
+                        .labelStyle(.iconOnly)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Remove \(word.phrase)")
+                    }
+                }
+                TextField("Add a word or name", text: $newWord).onSubmit(addWord)
+            } header: {
+                Text("Vocabulary")
+            } footer: {
+                Text("Names and terms the transcription should get right.").foregroundStyle(.secondary)
+            }
+            if model.spaces.count > 1, space.id != ContextSpace.defaultSpaces[0].id {
+                Button("Delete this space", role: .destructive) { asksToDelete = true }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear(perform: loadWords)
+        .onChange(of: space) {
+            if ContextSpace.isValidSpaceId(space.id), !space.name.trimmingCharacters(in: .whitespaces).isEmpty { model.save(space) }
+        }
+        .confirmationDialog("Delete \(space.name)?", isPresented: $asksToDelete) {
+            Button("Delete space", role: .destructive) { model.delete(space) }
+        } message: {
+            Text("Its meetings stay in the list of all meetings.")
+        }
+    }
+
+    private func loadWords() {
+        words = model.store.getVocabulary(spaceId: space.id)
+    }
+
+    private func addWord() {
+        let word = newWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !word.isEmpty else { return }
+        model.store.saveVocabularyItem(CustomVocabularyItem(spaceId: space.id, phrase: word))
+        newWord = ""
+        loadWords()
+    }
+}
