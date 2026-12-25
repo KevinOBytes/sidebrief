@@ -16,7 +16,9 @@ struct SpaceSettings: View {
                     selected = space.id
                 }
                 .buttonStyle(.borderless)
-                .padding(8)
+                .foregroundStyle(.primary)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .frame(minWidth: 150, idealWidth: 160, maxWidth: 220)
 

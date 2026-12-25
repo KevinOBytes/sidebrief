@@ -29,7 +29,7 @@ struct FloatingAssistantView: View {
             Divider()
 
             ForEach([MeetingProblem.microphone, .systemAudio, .transcription, .suggestions], id: \.self) { problem in
-                if let text = live.problems[problem] { ProblemRow(problem: problem, text: text) }
+                if let text = live.problems[problem] { ProblemRow(problem: problem, text: text, isNarrow: true) }
             }
 
             if showsQuestions {
@@ -70,7 +70,7 @@ struct FloatingAssistantView: View {
         let time = MeetingFormat.duration(live.elapsed)
         switch live.phase {
         case .recording:
-            Label("Recording \(time)", systemImage: "circle.fill").foregroundStyle(.red).monospacedDigit()
+            Label("Recording \(time)", systemImage: "circle.fill").foregroundStyle(.recording).monospacedDigit()
         case .paused:
             Label("Paused \(time)", systemImage: "pause.fill").foregroundStyle(.quiet).monospacedDigit()
         case .starting: Text("Starting").foregroundStyle(.quiet)

@@ -33,7 +33,10 @@ struct MemoryView: View {
                         Button(kind.displayName) { editedConnection = .new(kind, spaceId: model.activeSpace.id) }
                     }
                 }
+                .menuStyle(.button)
+                .buttonStyle(.bordered)
                 .fixedSize()
+                .frame(maxWidth: .infinity, alignment: .leading)
             } header: {
                 Text("Sources")
             } footer: {

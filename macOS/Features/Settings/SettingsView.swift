@@ -302,7 +302,7 @@ struct PermissionRows: View {
             }
         } label: {
             Text(title)
-            Text(reason)
+            Text(reason).foregroundStyle(.quiet)
         }
     }
 }

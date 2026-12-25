@@ -61,7 +61,7 @@ struct PeopleView: View {
 
     private func details(_ person: SpeakerProfile) -> String {
         let role = [person.roleOrTitle, person.organization].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        let voice = person.voiceprint == nil ? "Voice not known. Give a speaker this name in a transcript to teach it." : "Voice known"
+        let voice = person.voiceprint == nil ? "Voice not known" : "Voice known"
         return role.isEmpty ? voice : "\(role). \(voice)"
     }
 }

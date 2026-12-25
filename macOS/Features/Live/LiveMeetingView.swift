@@ -111,6 +111,7 @@ private struct ReadyView: View {
                 }
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
+                .frame(maxWidth: .infinity)
 
                 upcoming
                 recent
@@ -124,7 +125,7 @@ private struct ReadyView: View {
     private func row(_ title: String, @ViewBuilder field: () -> some View) -> some View {
         GridRow {
             Text(title).foregroundStyle(.quiet)
-            field()
+            field().frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

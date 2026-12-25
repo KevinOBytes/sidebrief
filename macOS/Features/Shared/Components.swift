@@ -6,20 +6,28 @@ struct NoticeRow: View {
     var icon = "exclamationmark.triangle.fill"
     let text: String
     var actionTitle: String?
+    /// Puts the button below the text, for places without room beside it.
+    var isNarrow = false
     var action: () -> Void = {}
 
     var body: some View {
+        let layout = isNarrow
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 8))
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: icon).foregroundStyle(.caution)
-            Text(text).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 8)
-            if let actionTitle { Button(actionTitle, action: action).controlSize(.small) }
+            layout {
+                Text(text)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if let actionTitle { Button(actionTitle, action: action).controlSize(.small) }
+            }
         }
         .font(.callout)
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
         .background(.orange.opacity(0.1))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -208,10 +216,11 @@ extension MeetingProblem {
 struct ProblemRow: View {
     let problem: MeetingProblem
     let text: String
+    var isNarrow = false
 
     var body: some View {
         let settings = problem.settings(for: text)
-        NoticeRow(text: text, actionTitle: settings == nil ? nil : "Open System Settings") { settings?.open() }
+        NoticeRow(text: text, actionTitle: settings == nil ? nil : "Open System Settings", isNarrow: isNarrow) { settings?.open() }
     }
 }
 

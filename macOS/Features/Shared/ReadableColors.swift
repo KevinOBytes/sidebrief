@@ -10,6 +10,7 @@ struct ReadableColor: Sendable {
     static let quiet = ReadableColor(light: 0x5C5C61, dark: 0xA9A9AE)
     static let caution = ReadableColor(light: 0x8F4500, dark: 0xFFB340)
     static let good = ReadableColor(light: 0x1F7A34, dark: 0x5CD07A)
+    static let recording = ReadableColor(light: 0xC4261D, dark: 0xFF7B73)
     static let translated = ReadableColor(light: 0x0B57C2, dark: 0x7DB8FF)
 
     var color: Color {
@@ -46,6 +47,8 @@ extension ShapeStyle where Self == Color {
     static var caution: Color { ReadableColor.caution.color }
     /// Something works.
     static var good: Color { ReadableColor.good.color }
+    /// Sidebrief is recording now.
+    static var recording: Color { ReadableColor.recording.color }
     /// Text that was translated.
     static var translated: Color { ReadableColor.translated.color }
 }

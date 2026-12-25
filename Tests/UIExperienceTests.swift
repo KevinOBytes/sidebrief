@@ -37,7 +37,7 @@ struct UIExperienceTests {
 
     @Test("Text colors are readable in light and dark mode")
     func textContrast() {
-        let colors = SpeakerColorPalette.themes.map(\.readable) + [.quiet, .caution, .good, .translated]
+        let colors = SpeakerColorPalette.themes.map(\.readable) + [.quiet, .caution, .good, .recording, .translated]
         for color in colors {
             #expect(ReadableColor.contrast(color.light, 0xECECEC) >= 4.5)
             #expect(ReadableColor.contrast(color.dark, 0x3A3A3C) >= 4.5)

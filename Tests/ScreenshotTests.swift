@@ -140,7 +140,7 @@ struct ScreenshotTests {
             decisions: [DecisionItem(title: "Ship on Friday", rationale: "All blockers are fixed.", evidenceQuote: "The Safari fix is merged", timestampOffsetMs: 6_000)],
             actionItems: [ActionItem(task: "Test the export with large files", assignee: "Priya", dueDate: "Thursday", status: "pending")],
             unresolvedQuestions: ["Who tells the customers?"],
-            followUpEmailDraft: "Hi all,\n\nwe ship the export button on Friday. Priya tests large files on Thursday."
+            followUpEmailDraft: "Hi all,\n\nWe ship the export button on Friday. Priya tests large files on Thursday."
         ))
         model.save(MemoryFact(spaceId: model.activeSpace.id, key: "Tone", value: "Short answers, no jargon", isPinned: true))
         model.memory.save(MemoryConnection(kind: .notes, name: "Hermes memory", location: "/nowhere", spaceIds: [model.activeSpace.id]))

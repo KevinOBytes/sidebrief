@@ -38,14 +38,13 @@ struct OnboardingView: View {
             HStack {
                 if let previous = Step(rawValue: step.rawValue - 1) { Button("Back") { step = previous } }
                 Spacer()
-                Text("Step \(step.rawValue + 1) of \(Step.allCases.count)").foregroundStyle(.quiet)
-                Spacer()
                 if let next = Step(rawValue: step.rawValue + 1) {
                     Button("Continue") { step = next }.keyboardShortcut(.defaultAction)
                 } else {
                     Button("Done", action: onDone).keyboardShortcut(.defaultAction)
                 }
             }
+            .overlay { Text("Step \(step.rawValue + 1) of \(Step.allCases.count)").foregroundStyle(.quiet) }
             .padding(20)
         }
         .frame(width: 600, height: 500)

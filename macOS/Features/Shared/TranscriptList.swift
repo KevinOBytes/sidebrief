@@ -113,15 +113,19 @@ struct TranscriptList: View {
                 .focused($isSearchFocused)
                 .onSubmit { move(1, matches, proxy) }
                 .onExitCommand { isFinding = false }
-            Text(matches.isEmpty ? (query.isEmpty ? "" : "Not found") : "\(min(current, matches.count - 1) + 1) of \(matches.count)")
-                .monospacedDigit()
-                .foregroundStyle(.quiet)
-            Button("Previous", systemImage: "chevron.up") { move(-1, matches, proxy) }
-                .labelStyle(.iconOnly)
+            if !query.isEmpty {
+                Text(matches.isEmpty ? "Not found" : "\(min(current, matches.count - 1) + 1) of \(matches.count)")
+                    .monospacedDigit()
+                    .foregroundStyle(.quiet)
+            }
+            Button { move(-1, matches, proxy) } label: { Image(systemName: "chevron.up").frame(height: 16) }
+                .accessibilityLabel("Previous")
+                .help("Previous")
                 .keyboardShortcut("g", modifiers: [.command, .shift])
                 .disabled(matches.isEmpty)
-            Button("Next", systemImage: "chevron.down") { move(1, matches, proxy) }
-                .labelStyle(.iconOnly)
+            Button { move(1, matches, proxy) } label: { Image(systemName: "chevron.down").frame(height: 16) }
+                .accessibilityLabel("Next")
+                .help("Next")
                 .keyboardShortcut("g")
                 .disabled(matches.isEmpty)
             Button("Done") { isFinding = false }
