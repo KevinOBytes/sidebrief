@@ -10,7 +10,7 @@ struct MemoryView: View {
     var body: some View {
         Page(
             title: "Memory",
-            about: "Your own notes and past AI sessions help Sidebrief answer. Sources are searched on this Mac. Only short passages that match what is being discussed are sent to your AI model, with likely passwords and keys removed."
+            about: "Your notes and past AI sessions help Sidebrief answer. They are searched on this Mac, and only short matching passages go to your AI model, with likely passwords and keys removed."
         ) {
             sources
             facts

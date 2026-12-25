@@ -47,8 +47,7 @@ struct OnboardingView: View {
             .overlay { Text("Step \(step.rawValue + 1) of \(Step.allCases.count)").foregroundStyle(.quiet) }
             .padding(20)
         }
-        .frame(width: 600, height: 500)
-        .card()
+        .frame(width: 600, height: 580)
     }
 
     private var title: String {

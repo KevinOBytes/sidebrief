@@ -13,7 +13,7 @@ struct PeopleView: View {
             title: "People",
             about: "Name a speaker in a transcript, and Sidebrief keeps a voice sample to recognize that person in this space. Voices are compared on this Mac. The match is a guess, so check names that matter."
         ) {
-            RowGroup(model.spaces.count > 1 ? "People in \(model.activeSpace.name)" : "People you know") {
+            RowGroup(model.spaces.count > 1 ? "People in \(model.activeSpace.name)" : "Names and voices") {
                 ForEach(people) { person in
                     HStack(spacing: 12) {
                         Initials(name: person.name)

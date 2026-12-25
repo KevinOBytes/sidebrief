@@ -105,7 +105,7 @@ struct MeetingAssistantTests {
     }
 
     @Test("Failures are errors, never invented suggestions", arguments: [
-        (401, LLMError.refusedKey(.openrouter)), (402, .outOfCredit(.openrouter)),
+        (401, LLMError.refusedKey(.openrouter)), (403, .notPermitted(.openrouter, detail: "broken")), (402, .outOfCredit(.openrouter)),
         (404, .unknownModel("test/model")), (429, .rateLimited(.openrouter)), (500, .service(status: 500, detail: "broken"))
     ])
     func reportsFailures(status: Int, expected: LLMError) async {

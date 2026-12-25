@@ -81,7 +81,7 @@ struct ScreenshotTests {
         try await draw("9-settings-assistant", 620, 520) { AssistantSettings() }
         try await draw("10-settings-audio", 620, 520) { AudioSettings() }
         try await draw("11-settings-spaces", 620, 520) { SpaceSettings() }
-        try await draw("12-first-run", 600, 500) { OnboardingView {} }
+        try await draw("12-first-run", 600, 580) { OnboardingView {} }
         model.section = .live
         live.clear()
         UserDefaults.standard.set(true, forKey: SettingsKey.hasCompletedOnboarding)

@@ -6,6 +6,8 @@ public enum LLMError: LocalizedError, Equatable {
     case notAllowed(LLMProviderType, space: String)
     case invalidEndpoint(String)
     case refusedKey(LLMProviderType)
+    /// The key is valid, but this request isn't allowed: a spending limit, a rule of the account, or blocked content.
+    case notPermitted(LLMProviderType, detail: String)
     case outOfCredit(LLMProviderType)
     case rateLimited(LLMProviderType)
     case unknownModel(String)
@@ -22,7 +24,11 @@ public enum LLMError: LocalizedError, Equatable {
         case .missingModel: "Choose a model in Settings."
         case .notAllowed(let provider, let space): "\(space) doesn't allow \(provider.displayName). Change that in Settings, Spaces."
         case .invalidEndpoint(let address): "\(address) can't be used. Use https, or http for a server on this Mac."
-        case .refusedKey(let provider): "\(provider.displayName) refused the API key. Check it in Settings."
+        case .refusedKey(let provider): "\(provider.displayName) doesn't accept this API key. Copy the whole key again, or make a new one."
+        case .notPermitted(let provider, let detail):
+            detail.isEmpty
+                ? "\(provider.displayName) blocked this request. Check the limits of your key and account there."
+                : "\(provider.displayName) blocked this request: \(detail)"
         case .outOfCredit(let provider): "Your \(provider.displayName) credit has run out."
         case .rateLimited(let provider): "\(provider.displayName) is limiting requests. Sidebrief will try again shortly."
         case .unknownModel(let model): "The model \(model) isn't available. Choose another in Settings."
@@ -186,7 +192,8 @@ struct LLMClient: Sendable {
 
     private func failure(status: Int, detail: String, model: String) -> LLMError {
         switch status {
-        case 401, 403: .refusedKey(provider)
+        case 401: .refusedKey(provider)
+        case 403: .notPermitted(provider, detail: detail)
         case 402: .outOfCredit(provider)
         case 404: .unknownModel(model)
         case 429: .rateLimited(provider)

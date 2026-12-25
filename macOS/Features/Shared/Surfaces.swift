@@ -25,7 +25,7 @@ struct MainActionStyle: ButtonStyle {
         let isLarge = controlSize == .large
         let isSmall = controlSize == .small
         configuration.label
-            .font(isLarge ? .title3.weight(.semibold) : isSmall ? .callout.weight(.medium) : .body.weight(.medium))
+            .font(isLarge ? .title3.weight(.semibold) : isSmall ? .subheadline.weight(.medium) : .body.weight(.medium))
             .foregroundStyle(.white)
             .padding(.horizontal, isLarge ? 20 : isSmall ? 9 : 12)
             .padding(.vertical, isLarge ? 10 : isSmall ? 2 : 4)
