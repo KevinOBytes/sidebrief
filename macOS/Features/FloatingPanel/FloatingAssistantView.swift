@@ -2,7 +2,6 @@ import SwiftUI
 
 /// The small window that stays above the call.
 struct FloatingAssistantView: View {
-    @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveMeeting
     @AppStorage("live_text_scale_preference") private var scale = TextScalePreference.regular
     @State private var showsQuestions = false
@@ -14,13 +13,9 @@ struct FloatingAssistantView: View {
                 if live.isSuggesting { ProgressView().controlSize(.small).accessibilityLabel("Working") }
                 Spacer()
                 Button("Help me answer") { live.requestHelp() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MainActionStyle())
                     .disabled(!live.isActive)
                 Toggle("Ask", isOn: $showsQuestions).toggleStyle(.button).help("Ask a question")
-                Button("Close", systemImage: "xmark") { model.toggleFloatingPanel() }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .help("Close this panel. The meeting goes on.")
             }
             .controlSize(.small)
             .padding(.horizontal, 14)
@@ -61,8 +56,7 @@ struct FloatingAssistantView: View {
                 .padding(14)
             }
         }
-        .background(.regularMaterial)
-        .ignoresSafeArea()
+        .pageBackground()
     }
 
     @ViewBuilder

@@ -63,6 +63,7 @@ struct MemoryView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .navigationTitle("Memory")
         .toolbar {
             if memory.isLoading {

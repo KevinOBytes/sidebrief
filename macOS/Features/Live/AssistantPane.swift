@@ -12,7 +12,7 @@ struct AssistantPane: View {
                 if live.isSuggesting { ProgressView().controlSize(.small).accessibilityLabel("Working") }
                 Spacer()
                 Button("Help me answer", systemImage: "sparkles") { live.requestHelp() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(MainActionStyle())
                     .disabled(live.phase != .recording && live.phase != .paused)
                     .help("Control-Option-Space, from any app")
             }
@@ -46,7 +46,7 @@ struct AssistantPane: View {
             Divider()
             ChatPane(shrinksWhenEmpty: true)
         }
-        .background(.background.secondary)
+        .background(Color.primary.opacity(0.04))
     }
 }
 

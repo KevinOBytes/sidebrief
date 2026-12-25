@@ -1,4 +1,5 @@
 import Testing
+import AppKit
 import Foundation
 @testable import SidebriefCore
 
@@ -77,5 +78,27 @@ struct UIExperienceTests {
             store.saveMeeting(Meeting(id: id, spaceId: "space-work", title: id, actualStartTime: now.addingTimeInterval(-age), state: .completed))
         }
         #expect(store.getMeetings().map(\.id) == ["new", "middle", "old"])
+    }
+
+    @Test("The calendar list has no ended meetings and no duplicates")
+    func upcomingMeetings() {
+        let now = Date()
+        func event(_ id: String, _ title: String, _ start: Double, _ end: Double) -> CalendarMeetingEvent {
+            CalendarMeetingEvent(id: id, title: title, startDate: now + start, endDate: now + end)
+        }
+        let events = [
+            event("1", "Later", 600, 900), event("2", "Now", -60, 60), event("3", "Ended", -900, -60), event("4", "Now", -60, 60)
+        ]
+        #expect(CalendarMeetingEvent.upcoming(events, at: now).map(\.title) == ["Now", "Later"])
+    }
+
+    @Test("The floating panel can be closed, resized and opened again")
+    @MainActor
+    func floatingPanelButtons() {
+        _ = NSApplication.shared
+        let panel = FloatingPanelController.makePanel()
+        #expect(panel.styleMask.contains([.closable, .resizable, .titled]))
+        #expect(panel.standardWindowButton(.closeButton)?.isEnabled == true)
+        #expect(!panel.isReleasedWhenClosed)
     }
 }

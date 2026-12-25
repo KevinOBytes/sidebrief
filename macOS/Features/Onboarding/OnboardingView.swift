@@ -48,7 +48,6 @@ struct OnboardingView: View {
             .padding(20)
         }
         .frame(width: 600, height: 500)
-        .interactiveDismissDisabled()
     }
 
     private var title: String {

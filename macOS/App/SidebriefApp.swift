@@ -12,6 +12,7 @@ enum SidebriefLauncher {
 }
 
 struct SidebriefApp: App {
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @StateObject private var model = AppModel.shared
     @StateObject private var live = AppModel.shared.live
     @StateObject private var memory = AppModel.shared.memory

@@ -21,6 +21,7 @@ struct LiveMeetingView: View {
             }
         }
         .navigationTitle(live.meeting?.title ?? "Live meeting")
+        .toolbar(removing: live.meeting == nil ? .title : nil)
         .toolbar { toolbar }
     }
 
@@ -41,38 +42,42 @@ struct LiveMeetingView: View {
 
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
+        if live.meeting != nil {
+            ToolbarItemGroup(placement: .primaryAction) {
+                Button("Find", systemImage: "magnifyingglass") { isFinding.toggle() }
+                    .keyboardShortcut("f")
+                    .help("Find words in this transcript")
+                if live.isActive {
+                    Button("Floating panel", systemImage: "pip.enter") { model.toggleFloatingPanel() }
+                        .help("Show or hide suggestions over other apps. The panel can be visible when you share your screen.")
+                }
+            }
+        }
         ToolbarItemGroup(placement: .primaryAction) {
             switch live.phase {
             case .idle:
                 if live.meeting != nil {
-                    Button("New meeting", systemImage: "plus") { live.clear() }
+                    Button("New meeting", systemImage: "plus") { live.clear() }.labelStyle(.titleAndIcon)
                 }
             case .starting:
                 ProgressView().controlSize(.small)
             case .recording:
-                Button("Pause", systemImage: "pause.fill") { live.pause() }
+                Button("Pause", systemImage: "pause.fill") { live.pause() }.labelStyle(.titleAndIcon)
                 stopButton
             case .paused:
-                Button("Resume", systemImage: "play.fill") { live.resume() }
+                Button("Resume", systemImage: "play.fill") { live.resume() }.labelStyle(.titleAndIcon)
                 stopButton
             case .finishing:
                 ProgressView().controlSize(.small)
                 Text("Saving the last words")
             }
         }
-        ToolbarItemGroup(placement: .secondaryAction) {
-            if live.meeting != nil {
-                Button("Find", systemImage: "magnifyingglass") { isFinding.toggle() }
-                    .keyboardShortcut("f")
-                    .help("Find words in this transcript")
-            }
-            Button("Floating panel", systemImage: "pip.enter") { model.toggleFloatingPanel() }
-                .help("Show suggestions over other apps. It can be visible when you share your whole screen.")
-        }
     }
 
     private var stopButton: some View {
-        Button("Stop", systemImage: "stop.fill") { model.stopMeeting() }.tint(.red)
+        Button("Stop", systemImage: "stop.fill") { model.stopMeeting() }
+            .labelStyle(.titleAndIcon)
+            .foregroundStyle(.recording)
     }
 }
 
@@ -86,112 +91,123 @@ private struct ReadyView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 24) {
-                VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 32) {
+                VStack(alignment: .leading, spacing: 8) {
                     Text("Start a meeting").font(.largeTitle.bold())
                     Text("Sidebrief records your microphone and the Mac's sound, writes down what is said and helps you answer. Tell the others that you are recording.")
                         .foregroundStyle(.quiet)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                if let error = live.startError { NoticeRow(text: error).clipShape(.rect(cornerRadius: 8)) }
+                if let error = live.startError { NoticeRow(text: error).clipShape(.rect(cornerRadius: 10)) }
 
-                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 14) {
-                    row("Title") { TextField("Title", text: $title, prompt: Text("Optional")) }
-                    row("Agenda") {
-                        TextField("Agenda", text: $agenda, prompt: Text("Optional, helps the summary"), axis: .vertical)
-                            .lineLimit(2...6)
+                VStack(alignment: .leading, spacing: 20) {
+                    form
+                    Button {
+                        model.startMeeting(title: title, agenda: agenda)
+                    } label: {
+                        Label("Start recording", systemImage: "record.circle")
                     }
-                    row("Space") { SpacePicker().frame(width: 220, alignment: .leading) }
-                    row("Translate into") { TranslationPicker().frame(width: 220, alignment: .leading) }
-                    GridRow {
-                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
-                        startButton.padding(.top, 6)
-                    }
+                    .buttonStyle(MainActionStyle.record)
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(live.isActive)
                 }
-                .textFieldStyle(.roundedBorder)
-                .labelsHidden()
-                .frame(maxWidth: .infinity, alignment: .leading)
 
                 upcoming
                 recent
             }
-            .frame(maxWidth: 560, alignment: .leading)
-            .padding(40)
+            .frame(maxWidth: 640, alignment: .leading)
+            .padding(.horizontal, 40)
+            .padding(.vertical, 36)
             .frame(maxWidth: .infinity)
         }
     }
 
-    private func row(_ title: String, @ViewBuilder field: () -> some View) -> some View {
-        GridRow {
-            Text(title).foregroundStyle(.quiet)
-            field().frame(maxWidth: .infinity, alignment: .leading)
+    private var form: some View {
+        VStack(spacing: 0) {
+            row("Title") { TextField("Title", text: $title, prompt: Text("Optional")) }
+            Divider().padding(.leading, 14)
+            row("Agenda") {
+                TextField("Agenda", text: $agenda, prompt: Text("Optional, helps the summary"), axis: .vertical).lineLimit(1...6)
+            }
+            Divider().padding(.leading, 14)
+            if model.spaces.count > 1 {
+                row("Space") { SpacePicker().fixedSize() }
+                Divider().padding(.leading, 14)
+            }
+            row("Translate into") { TranslationPicker().fixedSize() }
         }
+        .textFieldStyle(.plain)
+        .labelsHidden()
+        .card()
     }
 
-    private var startButton: some View {
-        Button {
-            model.startMeeting(title: title, agenda: agenda)
-        } label: {
-            Label("Start recording", systemImage: "record.circle").padding(.horizontal, 8)
+    private func row(_ title: String, @ViewBuilder field: () -> some View) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 16) {
+            Text(title).foregroundStyle(.quiet).frame(width: 96, alignment: .leading)
+            field().frame(maxWidth: .infinity, alignment: .leading)
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(.red)
-        .keyboardShortcut(.defaultAction)
-        .disabled(live.isActive)
+        .padding(.horizontal, 14)
+        .frame(minHeight: 42)
     }
 
     @ViewBuilder
     private var recent: some View {
         if !model.meetings.isEmpty {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Recent meetings").font(.headline).padding(.bottom, 4)
-                ForEach(model.meetings.prefix(4)) { meeting in
-                    Button {
-                        model.selectedMeetingId = meeting.id
-                        model.section = .meetings
-                    } label: {
-                        HStack {
-                            Text(meeting.title).lineLimit(1)
-                            Spacer()
-                            Text((meeting.actualStartTime ?? meeting.createdAt).formatted(date: .abbreviated, time: .shortened))
-                                .foregroundStyle(.quiet)
-                            Image(systemName: "chevron.right").foregroundStyle(.quiet)
-                        }
-                        .padding(.vertical, 6)
-                        .contentShape(.rect)
+            list("Recent meetings", Array(model.meetings.prefix(4))) { meeting in
+                Button {
+                    model.selectedMeetingId = meeting.id
+                    model.section = .meetings
+                } label: {
+                    HStack {
+                        Text(meeting.title).lineLimit(1)
+                        Spacer()
+                        Text((meeting.actualStartTime ?? meeting.createdAt).formatted(date: .abbreviated, time: .shortened))
+                            .foregroundStyle(.quiet)
+                        Image(systemName: "chevron.right").font(.callout).foregroundStyle(.quiet)
                     }
-                    .buttonStyle(.plain)
-                    Divider()
+                    .frame(minHeight: 42)
+                    .contentShape(.rect)
                 }
+                .buttonStyle(.plain)
             }
         }
     }
 
     @ViewBuilder
     private var upcoming: some View {
-        if calendar.hasCalendarAccess {
-            if !calendar.upcomingEvents.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("From your calendar").font(.headline)
-                    ForEach(calendar.upcomingEvents.prefix(4)) { event in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(event.title).lineLimit(1)
-                                Text(event.formattedTimeRange).font(.callout).foregroundStyle(.quiet)
-                            }
-                            Spacer()
-                            Button("Start") { model.startMeeting(title: event.title, agenda: event.notes ?? "") }
-                                .accessibilityLabel("Start \(event.title)")
-                        }
-                        .padding(.vertical, 4)
+        if !calendar.hasCalendarAccess {
+            Button("Show meetings from your calendar") { calendar.requestAccess { _ in } }.buttonStyle(.link)
+        } else if !calendar.upcomingEvents.isEmpty {
+            list("Next in your calendar", Array(calendar.upcomingEvents.prefix(4))) { event in
+                HStack {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(event.title).lineLimit(1)
+                        Text(event.formattedTimeRange).font(.callout).foregroundStyle(.quiet)
                     }
+                    Spacer()
+                    Button("Start") { model.startMeeting(title: event.title, agenda: event.notes ?? "") }
+                        .accessibilityLabel("Start \(event.title)")
+                }
+                .frame(minHeight: 50)
+            }
+        }
+    }
+
+    private func list<Item: Identifiable>(
+        _ title: String, _ items: [Item], @ViewBuilder row: @escaping (Item) -> some View
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.headline)
+            VStack(spacing: 0) {
+                ForEach(items) { item in
+                    if item.id != items.first?.id { Divider() }
+                    row(item)
                 }
             }
-        } else {
-            Button("Show meetings from your calendar") { calendar.requestAccess { _ in } }
-                .buttonStyle(.link)
+            .padding(.horizontal, 14)
+            .card()
         }
     }
 }

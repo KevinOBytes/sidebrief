@@ -117,7 +117,7 @@ struct MeetingDetailView: View {
                         Text("Writing the summary").foregroundStyle(.quiet)
                     }
                 } else if summary == nil, !segments.isEmpty, !isRunning {
-                    Button("Write a summary") { model.summarize(meeting) }.buttonStyle(.borderedProminent)
+                    Button("Write a summary") { model.summarize(meeting) }.buttonStyle(MainActionStyle())
                 }
                 if let summary {
                     SummarySections(summary: summary, onPlay: play)

@@ -207,7 +207,7 @@ public final class AppModel: ObservableObject {
 
     public func toggleFloatingPanel() {
         FloatingPanelController.shared.toggle {
-            FloatingAssistantView().environmentObject(self).environmentObject(live)
+            FloatingAssistantView().environmentObject(live)
         }
     }
 }

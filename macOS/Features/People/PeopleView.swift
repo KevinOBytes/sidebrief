@@ -37,6 +37,7 @@ struct PeopleView: View {
             }
         }
         .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
         .overlay {
             if people.isEmpty {
                 ContentUnavailableView {
