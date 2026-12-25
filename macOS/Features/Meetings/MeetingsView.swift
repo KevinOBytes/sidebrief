@@ -47,9 +47,13 @@ struct MeetingsView: View {
         List(shown, selection: $model.selectedMeetingId) { meeting in
             VStack(alignment: .leading, spacing: 2) {
                 Text(meeting.title).lineLimit(2)
-                Text((meeting.actualStartTime ?? meeting.createdAt).formatted(date: .abbreviated, time: .shortened))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
+                HStack {
+                    Text((meeting.actualStartTime ?? meeting.createdAt).formatted(date: .abbreviated, time: .shortened))
+                    Spacer()
+                    if let length = meeting.length { Text(length).monospacedDigit() }
+                }
+                .font(.callout)
+                .foregroundStyle(.quiet)
             }
             .padding(.vertical, 3)
             .tag(meeting.id)

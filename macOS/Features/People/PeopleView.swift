@@ -9,13 +9,14 @@ struct PeopleView: View {
     @State private var player: AVAudioPlayer?
 
     var body: some View {
-        List {
+        Form {
             Section {
                 ForEach(people) { person in
-                    HStack {
+                    HStack(spacing: 12) {
+                        Initials(name: person.name)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(person.name)
-                            Text(details(person)).font(.callout).foregroundStyle(.secondary)
+                            Text(details(person)).font(.callout).foregroundStyle(.quiet)
                         }
                         Spacer()
                         if let sample = person.voiceSampleWavData {
@@ -28,14 +29,14 @@ struct PeopleView: View {
                         }
                         Button("Edit") { edited = person }.accessibilityLabel("Edit \(person.name)")
                     }
-                    .padding(.vertical, 4)
                 }
                 Button("Add a person") { edited = SpeakerProfile(spaceId: model.activeSpace.id, name: "") }
             } footer: {
                 Text("Name a speaker in a transcript and Sidebrief keeps a voice sample to recognize that person in this space. Voices are compared on this Mac. The match is a guess, so check names that matter.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
             }
         }
+        .formStyle(.grouped)
         .overlay {
             if people.isEmpty {
                 ContentUnavailableView {
@@ -60,8 +61,23 @@ struct PeopleView: View {
 
     private func details(_ person: SpeakerProfile) -> String {
         let role = [person.roleOrTitle, person.organization].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        let voice = person.voiceprint == nil ? "Voice not known yet" : "Voice known"
+        let voice = person.voiceprint == nil ? "Voice not known. Give a speaker this name in a transcript to teach it." : "Voice known"
         return role.isEmpty ? voice : "\(role). \(voice)"
+    }
+}
+
+/// The first letters of a name, in the color the person has in transcripts.
+private struct Initials: View {
+    let name: String
+
+    var body: some View {
+        let color = SpeakerColorPalette.color(for: name)
+        Text(name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased())
+            .font(.callout.weight(.semibold))
+            .foregroundStyle(color)
+            .frame(width: 32, height: 32)
+            .background(color.opacity(0.12), in: .circle)
+            .accessibilityHidden(true)
     }
 }
 

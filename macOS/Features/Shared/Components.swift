@@ -10,7 +10,7 @@ struct NoticeRow: View {
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Image(systemName: icon).foregroundStyle(.orange)
+            Image(systemName: icon).foregroundStyle(.caution)
             Text(text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 8)
             if let actionTitle { Button(actionTitle, action: action).controlSize(.small) }
@@ -32,13 +32,13 @@ struct LevelMeter: View {
     var body: some View {
         HStack(spacing: 6) {
             Image(systemName: hasProblem ? "exclamationmark.triangle.fill" : icon)
-                .foregroundStyle(hasProblem ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                .foregroundStyle(hasProblem ? AnyShapeStyle(.caution) : AnyShapeStyle(.quiet))
                 .frame(width: 16)
             Capsule()
                 .fill(.quaternary)
                 .frame(width: 44, height: 4)
                 .overlay(alignment: .leading) {
-                    Capsule().fill(.green).frame(width: 44 * CGFloat(min(1, max(0, level))))
+                    Capsule().fill(.green).frame(width: hasProblem ? 0 : 44 * CGFloat(min(1, max(0, level))))
                 }
                 .animation(.linear(duration: 0.1), value: level)
         }
@@ -55,6 +55,8 @@ struct TranscriptRow: View {
     /// False when the line above is by the same person.
     let showsSpeaker: Bool
     let size: CGFloat
+    var query = ""
+    var isCurrentMatch = false
     var onRename: ((String) -> Void)?
     var onSelect: (() -> Void)?
 
@@ -62,39 +64,42 @@ struct TranscriptRow: View {
         VStack(alignment: .leading, spacing: 3) {
             if showsSpeaker {
                 HStack(spacing: 8) {
-                    if let onRename, segment.speakerLabel != "You", !segment.isProvisional {
-                        Button(segment.speakerLabel) { onRename(segment.speakerLabel) }
-                            .buttonStyle(.plain)
-                            .help("Name this speaker")
-                    } else {
-                        Text(segment.speakerLabel)
+                    Group {
+                        if let onRename, segment.speakerLabel != "You", !segment.isProvisional {
+                            Button(segment.speakerLabel) { onRename(segment.speakerLabel) }
+                                .buttonStyle(.plain)
+                                .help("Name this speaker")
+                        } else {
+                            Text(segment.speakerLabel)
+                        }
                     }
+                    .foregroundStyle(SpeakerColorPalette.color(for: segment.speakerLabel))
                     if let onSelect {
                         Button(MeetingFormat.offset(segment.startOffsetMs), action: onSelect)
                             .buttonStyle(.plain)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(.quiet)
                             .help("Play from here")
                     } else {
-                        Text(MeetingFormat.offset(segment.startOffsetMs)).foregroundStyle(.secondary)
+                        Text(MeetingFormat.offset(segment.startOffsetMs)).foregroundStyle(.quiet)
                     }
                 }
                 .font(.callout.weight(.semibold))
-                .foregroundStyle(SpeakerColorPalette.color(for: segment.speakerLabel))
                 .padding(.top, 10)
             }
-            Text(segment.text)
+            Text(TranscriptSearch.marked(segment.text, query: query))
                 .font(.system(size: size))
-                .foregroundStyle(segment.isProvisional ? .secondary : .primary)
+                .foregroundStyle(segment.isProvisional ? AnyShapeStyle(.quiet) : AnyShapeStyle(.primary))
                 .textSelection(.enabled)
             if let translation = segment.translation {
-                Text(translation)
+                Text(TranscriptSearch.marked(translation, query: query))
                     .font(.system(size: size))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(.translated)
                     .textSelection(.enabled)
                     .accessibilityLabel("Translation: \(translation)")
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .background(isCurrentMatch ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.clear), in: .rect(cornerRadius: 4))
     }
 }
 
@@ -111,7 +116,8 @@ enum MeetingFormat {
     }
 
     static func cost(_ dollars: Double, isIncomplete: Bool = false) -> String {
-        dollars.formatted(.currency(code: "USD").precision(.fractionLength(dollars < 1 ? 3 : 2))) + (isIncomplete ? "+" : "")
+        if dollars > 0, dollars < 0.01 { return isIncomplete ? "$0.01+" : "under $0.01" }
+        return dollars.formatted(.currency(code: "USD").precision(.fractionLength(2))) + (isIncomplete ? "+" : "")
     }
 }
 
@@ -160,7 +166,7 @@ struct NameSpeakerView: View {
             }
             Text("Sidebrief remembers this voice in this space and names it next time.")
                 .font(.callout)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
@@ -184,4 +190,35 @@ struct NameSpeakerView: View {
 struct SpeakerToName: Identifiable {
     let label: String
     var id: String { label }
+}
+
+extension MeetingProblem {
+    /// The place in System Settings that solves this problem, when there is one.
+    func settings(for text: String) -> PrivacySettings? {
+        switch self {
+        case .microphone: .microphone
+        case .systemAudio: .systemAudio
+        case .transcription where text.contains("Speech Recognition"): .speech
+        default: nil
+        }
+    }
+}
+
+/// A problem in a running meeting, with a button that opens the right place to solve it.
+struct ProblemRow: View {
+    let problem: MeetingProblem
+    let text: String
+
+    var body: some View {
+        let settings = problem.settings(for: text)
+        NoticeRow(text: text, actionTitle: settings == nil ? nil : "Open System Settings") { settings?.open() }
+    }
+}
+
+extension Meeting {
+    /// How long the meeting took, or nil while it runs or when that isn't known.
+    var length: String? {
+        guard let actualStartTime, let actualEndTime, actualEndTime > actualStartTime else { return nil }
+        return MeetingFormat.duration(actualEndTime.timeIntervalSince(actualStartTime))
+    }
 }

@@ -8,6 +8,11 @@ final class AudioChecks: ObservableObject {
     @Published private(set) var isMicrophoneAllowed = false
     @Published private(set) var isSystemAudioAllowed = false
     @Published private(set) var isSpeechAllowed = false
+    /// macOS shows its question only once for each of these.
+    @Published private(set) var canAskForMicrophone = false
+    @Published private(set) var canAskForSystemAudio = false
+    @Published private(set) var canAskForSpeech = false
+    private static let askedForSystemAudio = "asked_for_system_audio"
 
     /// The level of a running test, or nil when it isn't running.
     @Published private(set) var levels: [AudioSourceType: Float] = [:]
@@ -22,6 +27,10 @@ final class AudioChecks: ObservableObject {
         isMicrophoneAllowed = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
         isSystemAudioAllowed = CGPreflightScreenCaptureAccess()
         isSpeechAllowed = SFSpeechRecognizer.authorizationStatus() == .authorized
+        canAskForMicrophone = AVCaptureDevice.authorizationStatus(for: .audio) == .notDetermined
+        canAskForSpeech = SFSpeechRecognizer.authorizationStatus() == .notDetermined
+        // macOS doesn't tell whether it already asked for this one.
+        canAskForSystemAudio = !AppDataLocation.defaults.bool(forKey: Self.askedForSystemAudio)
     }
 
     func askForMicrophone() {
@@ -33,6 +42,7 @@ final class AudioChecks: ObservableObject {
 
     func askForSystemAudio() {
         CGRequestScreenCaptureAccess()
+        AppDataLocation.defaults.set(true, forKey: Self.askedForSystemAudio)
         refresh()
     }
 

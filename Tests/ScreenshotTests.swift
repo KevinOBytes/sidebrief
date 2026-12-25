@@ -27,7 +27,9 @@ struct ScreenshotTests {
         let transcriber = LateTranscriber()
         let audio = FakeAudio()
         let live = LiveMeeting(audio: audio, store: store)
-        let memory = MemorySettings(defaults: UserDefaults(suiteName: "screens-\(UUID().uuidString)")!, honchoToken: { "" })
+        let memory = MemorySettings(defaults: UserDefaults(suiteName: "screens-\(UUID().uuidString)")!, honchoToken: { "" }) {
+            [MemoryConnection(kind: .claudeSessions, name: "Claude sessions", location: "/example/.claude/projects", spaceIds: [])]
+        }
         let model = AppModel(store: store, memory: memory, live: live)
         fill(model)
 
@@ -67,13 +69,19 @@ struct ScreenshotTests {
         model.reloadMeetings()
         model.selectedMeetingId = "past"
         try await draw("5-meetings", 1_160, 740) { MeetingsView() }
+        try await draw("5b-transcript", 860, 620) {
+            TranscriptList(
+                segments: store.getTranscriptSegments(meetingId: "past"), size: 13.5,
+                isFinding: .constant(true), onRename: { _ in }
+            )
+        }
         try await draw("6-memory", 860, 640) { MemoryView() }
         try await draw("7-people", 860, 500) { PeopleView() }
         try await draw("8-settings-transcription", 620, 520) { TranscriptionSettings() }
         try await draw("9-settings-assistant", 620, 520) { AssistantSettings() }
         try await draw("10-settings-audio", 620, 520) { AudioSettings() }
         try await draw("11-settings-spaces", 620, 520) { SpaceSettings() }
-        try await draw("12-first-run", 600, 560) { OnboardingView {} }
+        try await draw("12-first-run", 600, 500) { OnboardingView {} }
         model.section = .live
         live.clear()
         UserDefaults.standard.set(true, forKey: SettingsKey.hasCompletedOnboarding)

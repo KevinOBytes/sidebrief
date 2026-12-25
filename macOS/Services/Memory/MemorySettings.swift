@@ -14,16 +14,21 @@ public final class MemorySettings: ObservableObject {
     private let defaults: UserDefaults
     private let library = MemoryLibrary()
     private let honchoToken: @MainActor () -> String
+    private let detect: () -> [MemoryConnection]
     private var loading: Task<Void, Never>?
 
     private static let key = "memory_connections"
 
     init(
         defaults: UserDefaults,
-        honchoToken: @escaping @MainActor () -> String = { CredentialStore.shared.value(for: .honcho) }
+        honchoToken: @escaping @MainActor () -> String = { CredentialStore.shared.value(for: .honcho) },
+        detect: @escaping () -> [MemoryConnection] = {
+            MemoryConnection.detected(home: FileManager.default.homeDirectoryForCurrentUser)
+        }
     ) {
         self.defaults = defaults
         self.honchoToken = honchoToken
+        self.detect = detect
         connections = defaults.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode([MemoryConnection].self, from: $0) } ?? []
     }
@@ -44,9 +49,9 @@ public final class MemorySettings: ObservableObject {
     }
 
     /// Sources found in their usual places that aren't connected yet.
-    public func suggestions(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> [MemoryConnection] {
+    public func suggestions() -> [MemoryConnection] {
         let used = Set(connections.map(\.location))
-        return MemoryConnection.detected(home: home).filter { !used.contains($0.location) }
+        return detect().filter { !used.contains($0.location) }
     }
 
     /// Reads the sources again, so that notes written since the last meeting are found.

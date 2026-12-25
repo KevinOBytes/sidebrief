@@ -37,11 +37,10 @@ public final class AudioCaptureService: @unchecked Sendable {
 
     /// Everything that belongs to the current recording.
     private struct Session {
-        let startedAt: ContinuousClock.Instant
+        var clock = RecordingClock()
         let onAudio: @Sendable (CapturedAudio) -> Void
         var tracks: [AudioSourceType: AudioTrack] = [:]
         var recorders: [AudioSourceType: TrackRecorder] = [:]
-        var isPaused = false
         var lastLevelAt: [AudioSourceType: ContinuousClock.Instant] = [:]
     }
 
@@ -61,7 +60,7 @@ public final class AudioCaptureService: @unchecked Sendable {
         onAudio: @escaping @Sendable (CapturedAudio) -> Void
     ) async throws -> [AudioTrack] {
         let epoch = Int64(Date().timeIntervalSince1970 * 1_000)
-        var session = Session(startedAt: .now, onAudio: onAudio)
+        var session = Session(onAudio: onAudio)
         for source in [AudioSourceType.microphone, .systemAudio] {
             let track = AudioTrack(
                 id: MeetingRecording.trackId(for: source),
@@ -116,7 +115,7 @@ public final class AudioCaptureService: @unchecked Sendable {
     }
 
     public func setPaused(_ isPaused: Bool) {
-        lock.withLock { session?.isPaused = isPaused }
+        lock.withLock { session?.clock.setPaused(isPaused) }
     }
 
     /// Stops both sources and returns when all their audio has been saved.
@@ -138,7 +137,7 @@ public final class AudioCaptureService: @unchecked Sendable {
         guard !pcm.isEmpty else { return }
         let now = ContinuousClock.now
         let current: (Session, showsLevel: Bool)? = lock.withLock {
-            guard let session, !session.isPaused else { return nil }
+            guard let session, !session.clock.isPaused else { return nil }
             // Ten updates a second are enough for a meter.
             let showsLevel = session.lastLevelAt[source].map { now - $0 > .milliseconds(100) } ?? true
             if showsLevel { self.session?.lastLevelAt[source] = now }
@@ -146,9 +145,8 @@ public final class AudioCaptureService: @unchecked Sendable {
         }
         guard let (session, showsLevel) = current, let track = session.tracks[source] else { return }
 
-        let elapsed = (now - session.startedAt).components
-        let endMs = Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
-        let startMs = max(0, endMs - Double(pcm.count / 2) / Self.sampleRate * 1_000)
+        let lengthMs = Double(pcm.count / 2) / Self.sampleRate * 1_000
+        let startMs = session.clock.startMs(ofAudioEndingAt: now, lengthMs: lengthMs)
 
         session.recorders[source]?.append(pcm, startMs: startMs)
         session.onAudio(CapturedAudio(track: track, pcm: pcm, startMs: Int64(startMs)))

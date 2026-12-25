@@ -36,7 +36,7 @@ public struct MainView: View {
         }
         .safeAreaInset(edge: .bottom) {
             HStack {
-                SpacePicker()
+                SpacePicker().frame(maxWidth: .infinity, alignment: .leading)
                 SettingsLink { Image(systemName: "gearshape") }
                     .buttonStyle(.borderless)
                     .help("Settings")

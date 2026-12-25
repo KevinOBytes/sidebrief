@@ -4,6 +4,7 @@ import SwiftUI
 struct LiveMeetingView: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveMeeting
+    @State private var isFinding = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,7 +15,7 @@ struct LiveMeetingView: View {
                 Divider()
                 notices
                 HSplitView {
-                    LiveTranscript().frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    LiveTranscript(isFinding: $isFinding).frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     AssistantPane().frame(minWidth: 320, idealWidth: 380, maxWidth: 560, maxHeight: .infinity)
                 }
             }
@@ -26,8 +27,7 @@ struct LiveMeetingView: View {
     private var notices: some View {
         VStack(spacing: 1) {
             ForEach(shownProblems, id: \.0) { problem, text in
-                let fix = fix(for: problem)
-                NoticeRow(text: text, actionTitle: fix?.title, action: fix?.action ?? {})
+                ProblemRow(problem: problem, text: text)
             }
         }
     }
@@ -36,16 +36,6 @@ struct LiveMeetingView: View {
     private var shownProblems: [(MeetingProblem, String)] {
         [.microphone, .systemAudio, .transcription, .translation, .memory].compactMap { problem in
             live.problems[problem].map { (problem, $0) }
-        }
-    }
-
-    private func fix(for problem: MeetingProblem) -> (title: String, action: () -> Void)? {
-        switch problem {
-        case .microphone: ("Open System Settings", { PrivacySettings.microphone.open() })
-        case .systemAudio: ("Open System Settings", { PrivacySettings.systemAudio.open() })
-        case .transcription where live.problems[.transcription]?.contains("Speech Recognition") == true:
-            ("Open System Settings", { PrivacySettings.speech.open() })
-        default: nil
         }
     }
 
@@ -70,7 +60,12 @@ struct LiveMeetingView: View {
                 Text("Saving the last words")
             }
         }
-        ToolbarItem(placement: .secondaryAction) {
+        ToolbarItemGroup(placement: .secondaryAction) {
+            if live.meeting != nil {
+                Button("Find", systemImage: "magnifyingglass") { isFinding.toggle() }
+                    .keyboardShortcut("f")
+                    .help("Find words in this transcript")
+            }
             Button("Floating panel", systemImage: "pip.enter") { model.toggleFloatingPanel() }
                 .help("Show suggestions over other apps. It can be visible when you share your whole screen.")
         }
@@ -95,36 +90,81 @@ private struct ReadyView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Start a meeting").font(.largeTitle.bold())
                     Text("Sidebrief records your microphone and the Mac's sound, writes down what is said and helps you answer. Tell the others that you are recording.")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(.quiet)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if let error = live.startError { NoticeRow(text: error).clipShape(.rect(cornerRadius: 8)) }
 
-                Form {
-                    TextField("Title", text: $title, prompt: Text("Optional"))
-                    TextField("Agenda", text: $agenda, prompt: Text("Optional, helps the summary"), axis: .vertical)
-                        .lineLimit(2...6)
-                    LabeledContent("Space") { SpacePicker() }
-                    TranslationPicker()
+                Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 16, verticalSpacing: 14) {
+                    row("Title") { TextField("Title", text: $title, prompt: Text("Optional")) }
+                    row("Agenda") {
+                        TextField("Agenda", text: $agenda, prompt: Text("Optional, helps the summary"), axis: .vertical)
+                            .lineLimit(2...6)
+                    }
+                    row("Space") { SpacePicker().frame(width: 220, alignment: .leading) }
+                    row("Translate into") { TranslationPicker().frame(width: 220, alignment: .leading) }
+                    GridRow {
+                        Color.clear.gridCellUnsizedAxes([.horizontal, .vertical])
+                        startButton.padding(.top, 6)
+                    }
                 }
-
-                Button {
-                    model.startMeeting(title: title, agenda: agenda)
-                } label: {
-                    Label("Start recording", systemImage: "record.circle").padding(.horizontal, 8)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .tint(.red)
-                .keyboardShortcut(.defaultAction)
-                .disabled(live.isActive)
+                .textFieldStyle(.roundedBorder)
+                .labelsHidden()
 
                 upcoming
+                recent
             }
             .frame(maxWidth: 560, alignment: .leading)
             .padding(40)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func row(_ title: String, @ViewBuilder field: () -> some View) -> some View {
+        GridRow {
+            Text(title).foregroundStyle(.quiet)
+            field()
+        }
+    }
+
+    private var startButton: some View {
+        Button {
+            model.startMeeting(title: title, agenda: agenda)
+        } label: {
+            Label("Start recording", systemImage: "record.circle").padding(.horizontal, 8)
+        }
+        .buttonStyle(.borderedProminent)
+        .controlSize(.large)
+        .tint(.red)
+        .keyboardShortcut(.defaultAction)
+        .disabled(live.isActive)
+    }
+
+    @ViewBuilder
+    private var recent: some View {
+        if !model.meetings.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Recent meetings").font(.headline).padding(.bottom, 4)
+                ForEach(model.meetings.prefix(4)) { meeting in
+                    Button {
+                        model.selectedMeetingId = meeting.id
+                        model.section = .meetings
+                    } label: {
+                        HStack {
+                            Text(meeting.title).lineLimit(1)
+                            Spacer()
+                            Text((meeting.actualStartTime ?? meeting.createdAt).formatted(date: .abbreviated, time: .shortened))
+                                .foregroundStyle(.quiet)
+                            Image(systemName: "chevron.right").foregroundStyle(.quiet)
+                        }
+                        .padding(.vertical, 6)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    Divider()
+                }
+            }
         }
     }
 
@@ -138,7 +178,7 @@ private struct ReadyView: View {
                         HStack {
                             VStack(alignment: .leading) {
                                 Text(event.title).lineLimit(1)
-                                Text(event.formattedTimeRange).font(.callout).foregroundStyle(.secondary)
+                                Text(event.formattedTimeRange).font(.callout).foregroundStyle(.quiet)
                             }
                             Spacer()
                             Button("Start") { model.startMeeting(title: event.title, agenda: event.notes ?? "") }
@@ -189,15 +229,14 @@ private struct LiveHeader: View {
                 .foregroundStyle(statusColor)
                 .symbolEffect(.pulse, isActive: live.phase == .recording)
                 .accessibilityLabel(status)
+            Text(live.phase == .idle ? "Finished" : MeetingFormat.duration(live.elapsed))
+                .monospacedDigit()
+                .foregroundStyle(.quiet)
             TextField("Title", text: $title)
                 .textFieldStyle(.plain)
                 .font(.headline)
                 .onSubmit { live.rename(title: title) }
-                .frame(maxWidth: 320)
-            Text(live.phase == .idle ? "Finished" : MeetingFormat.duration(live.elapsed))
-                .monospacedDigit()
-                .foregroundStyle(.secondary)
-            Spacer()
+                .frame(maxWidth: .infinity)
             if live.isActive {
                 LevelMeter(
                     name: "Your microphone", icon: "mic.fill",
@@ -212,7 +251,7 @@ private struct LiveHeader: View {
             Button(MeetingFormat.cost(live.usage.estimatedCostUSD, isIncomplete: live.usage.isCostIncomplete)) { showsCost = true }
                 .buttonStyle(.plain)
                 .monospacedDigit()
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.quiet)
                 .help("What this meeting has cost so far")
                 .popover(isPresented: $showsCost) { CostView(usage: live.usage) }
         }
@@ -252,7 +291,7 @@ private struct CostView: View {
             if usage.isCostIncomplete {
                 Text("The price of the chosen model isn't known, so the real cost is higher.")
                     .font(.callout)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
                     .frame(width: 260, alignment: .leading)
             }
         }
@@ -265,44 +304,17 @@ private struct LiveTranscript: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var live: LiveMeeting
     @AppStorage("live_text_scale_preference") private var scale = TextScalePreference.regular
+    @Binding var isFinding: Bool
     @State private var speaker: SpeakerToName?
-    @State private var isAtEnd = true
 
     var body: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 4) {
-                    ForEach(Array(live.segments.enumerated()), id: \.element.id) { index, segment in
-                        TranscriptRow(
-                            segment: segment,
-                            showsSpeaker: index == 0 || live.segments[index - 1].speakerLabel != segment.speakerLabel,
-                            size: scale.transcriptBodySize,
-                            onRename: { speaker = SpeakerToName(label: $0) }
-                        )
-                    }
-                    Color.clear.frame(height: 1).id("end")
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 16)
-            }
-            .onScrollGeometryChange(for: Bool.self) { geometry in
-                geometry.contentOffset.y + geometry.containerSize.height >= geometry.contentSize.height - 60
-            } action: { _, atEnd in
-                isAtEnd = atEnd
-            }
-            .onChange(of: live.segments) {
-                if isAtEnd { proxy.scrollTo("end", anchor: .bottom) }
-            }
-            .overlay(alignment: .bottom) {
-                if !isAtEnd, live.isActive {
-                    Button("Latest", systemImage: "arrow.down") {
-                        withAnimation { proxy.scrollTo("end", anchor: .bottom) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .padding(12)
-                }
-            }
-        }
+        TranscriptList(
+            segments: live.segments,
+            size: scale.transcriptBodySize,
+            follows: live.isActive,
+            isFinding: $isFinding,
+            onRename: { speaker = SpeakerToName(label: $0) }
+        )
         .overlay {
             if live.segments.isEmpty {
                 ContentUnavailableView(

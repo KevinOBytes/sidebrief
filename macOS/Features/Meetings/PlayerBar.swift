@@ -53,15 +53,15 @@ struct PlayerBar: View {
                     player.toggle()
                 }
                 .labelStyle(.iconOnly)
-                Text(MeetingFormat.offset(player.positionMs)).monospacedDigit().foregroundStyle(.secondary)
+                Text(MeetingFormat.offset(player.positionMs)).monospacedDigit().foregroundStyle(.quiet)
                 Slider(
                     value: Binding(get: { Double(player.positionMs) }, set: { player.seek(to: Int64($0)) }),
                     in: 0...Double(max(1, player.durationMs))
                 )
                 .accessibilityLabel("Position")
-                Text(MeetingFormat.offset(player.durationMs)).monospacedDigit().foregroundStyle(.secondary)
+                Text(MeetingFormat.offset(player.durationMs)).monospacedDigit().foregroundStyle(.quiet)
             }
-            if let error = player.error { Text(error).font(.callout).foregroundStyle(.orange) }
+            if let error = player.error { Text(error).font(.callout).foregroundStyle(.caution) }
         }
     }
 }

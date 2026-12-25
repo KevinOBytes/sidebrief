@@ -1,182 +1,154 @@
 import Foundation
 
-public final class SyncEngine: ObservableObject, @unchecked Sendable {
+/// Copies finished meetings and facts to the user's own server, one way.
+///
+/// The outbox in the local database says what still has to go. An entry leaves it only after the
+/// server confirmed that item, so a lost connection or a refused item never loses anything.
+@MainActor
+public final class SyncEngine: ObservableObject {
     public static let shared = SyncEngine()
 
-    @Published public var syncStatus: SyncStatus = .idle
+    public typealias Send = @Sendable (URLRequest) async throws -> (Data, URLResponse)
+
+    @Published public private(set) var status: SyncStatus = .idle
 
     private let store: LocalDatabaseStore
     /// Nil while the user hasn't set up a server, and then nothing is sent.
     private let backendURL: () -> URL?
-    private let session = URLSession(configuration: .default)
-    private let queue = DispatchQueue(label: "com.sidebrief.sync.engine", qos: .utility)
-    private var isSyncing = false
+    private let token: @MainActor () -> String
+    private let send: Send
+    private var isRunning = false
+    private var changedWhileRunning = false
 
     public init(
         store: LocalDatabaseStore = .shared,
-        backendURL: @escaping () -> URL? = { AppSettings.backendURL() }
+        backendURL: @escaping () -> URL? = { AppSettings.backendURL() },
+        token: (@MainActor () -> String)? = nil,
+        send: Send? = nil
     ) {
         self.store = store
         self.backendURL = backendURL
+        self.token = token ?? { CredentialStore.shared.value(for: .server) }
+        self.send = send ?? { try await URLSession.shared.data(for: $0, delegate: RefuseRedirects()) }
     }
 
-    public func syncAll(spaceId: String = "space-work") async {
-        await syncPendingOutbox()
-        await syncPendingAudioChunks(spaceId: spaceId)
+    public func syncInBackground() {
+        Task { await sync() }
     }
 
-    public func syncPendingOutbox() async {
-        guard let backendBaseURL = backendURL() else { return }
-        let shouldSync: Bool = queue.sync {
-            if isSyncing { return false }
-            isSyncing = true
-            return true
+    public func sync() async {
+        if isRunning {
+            changedWhileRunning = true
+            return
         }
-        guard shouldSync else { return }
-        defer {
-            queue.sync { self.isSyncing = false }
-        }
+        isRunning = true
+        defer { isRunning = false }
+        repeat {
+            changedWhileRunning = false
+            await sendOutbox()
+        } while changedWhileRunning
+    }
 
-        let pending = store.getPendingOutboxEntries(limit: 50)
-        guard !pending.isEmpty else {
-            await updateSyncStatus(.synced)
+    private func sendOutbox() async {
+        guard let url = backendURL()?.appendingPathComponent("api/v1/sync") else { return }
+        let token = self.token()
+        let pending = store.getPendingOutboxEntries()
+        guard !token.isEmpty else {
+            status = .waiting(items: pending.count, reason: "Add the server's access token.")
             return
         }
 
-        await updateSyncStatus(.syncing(chunksRemaining: pending.count))
-
-        // Group by space
-        let grouped = Dictionary(grouping: pending, by: { $0.spaceId })
-
-        for (spaceId, entries) in grouped {
-            var meetings: [Meeting] = []
-            var clearedIds: [String] = []
-
-            for entry in entries {
-                if entry.entityType == "meeting", let data = entry.payloadJson.data(using: .utf8) {
-                    if let m = try? JSONDecoder().decode(Meeting.self, from: data) {
-                        meetings.append(m)
-                        clearedIds.append(entry.id)
-                    }
-                }
-            }
-
-            guard !meetings.isEmpty else { continue }
-
-            let payload: [String: Any] = [
-                "spaceId": spaceId,
-                "meetings": meetings.map { [
-                    "id": $0.id,
-                    "title": $0.title,
-                    "state": $0.state.rawValue,
-                    "agenda": $0.agenda,
-                    "sensitivity": $0.sensitivity,
-                    "version": $0.version,
-                    "totalPromptTokens": $0.totalPromptTokens,
-                    "totalCompletionTokens": $0.totalCompletionTokens,
-                    "estimatedCostUSD": $0.estimatedCostUSD,
-                    "actualStartTime": ($0.actualStartTime?.ISO8601Format() ?? "") as Any,
-                    "actualEndTime": ($0.actualEndTime?.ISO8601Format() ?? "") as Any
-                ]}
-            ]
-
-            let targetURL = backendBaseURL.appendingPathComponent("api/v1/sync")
-
-            var request = URLRequest(url: targetURL)
-            request.httpMethod = "POST"
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-
-            do {
-                request.httpBody = try JSONSerialization.data(withJSONObject: payload)
-                let (_, response) = try await session.data(for: request)
-                if let httpRes = response as? HTTPURLResponse, (200...299).contains(httpRes.statusCode) {
-                    store.markOutboxSuccess(ids: clearedIds)
-                    await updateSyncStatus(.synced)
+        var batches = Self.batches(of: pending)
+        var remaining = pending.count
+        var refusal: String?
+        while !batches.isEmpty {
+            status = .syncing(remaining: remaining)
+            let batch = batches.removeFirst()
+            switch await post(batch, to: url, token: token) {
+            case .saved:
+                store.markOutboxSuccess(ids: batch.map(\.id))
+                remaining -= batch.count
+            case .refused(let reason):
+                // The server takes all of a batch or nothing. Alone, the good items still get through.
+                if batch.count > 1 {
+                    batches = batch.map { [$0] } + batches
                 } else {
-                    await updateSyncStatus(.offline(pendingCount: pending.count))
+                    refusal = reason
                 }
-            } catch {
-                // Network failure: keep items in outbox to retry next time
-                await updateSyncStatus(.offline(pendingCount: pending.count))
+            case .unavailable(let reason):
+                status = .waiting(items: remaining, reason: reason)
+                return
             }
+        }
+        status = refusal.map { SyncStatus.waiting(items: remaining, reason: $0) } ?? .synced(Date())
+    }
+
+    /// Deletions go first, then facts, then one request for each meeting, because a transcript can be long.
+    nonisolated static func batches(of entries: [LocalDatabaseStore.OutboxEntry]) -> [[LocalDatabaseStore.OutboxEntry]] {
+        let spaces = Dictionary(grouping: entries, by: \.spaceId)
+        return spaces.keys.sorted().flatMap { space -> [[LocalDatabaseStore.OutboxEntry]] in
+            let all = spaces[space] ?? []
+            let deletions = all.filter { [.deletedMeeting, .deletedFact, .deletedSpace].contains($0.kind) }
+            let facts = all.filter { $0.kind == .fact }
+            let meetings = all.filter { $0.kind == .meeting }
+            return pieces(deletions, of: 200) + pieces(facts, of: 200) + pieces(meetings, of: 1)
         }
     }
 
-    /// Uploads encrypted audio chunks to Cloudflare R2 bucket via backend storage grant
-    public func syncPendingAudioChunks(spaceId: String = "space-work") async {
-        guard let backendBaseURL = backendURL() else { return }
-        let pendingChunks = store.getPendingUploadChunks(limit: 10)
-        guard !pendingChunks.isEmpty else {
-            return
-        }
-
-        await updateSyncStatus(.syncing(chunksRemaining: pendingChunks.count))
-
-        for chunk in pendingChunks {
-            let fileURL = URL(fileURLWithPath: chunk.localEncryptedFilePath)
-            guard FileManager.default.fileExists(atPath: fileURL.path) else {
-                continue
-            }
-
-            store.updateChunkUploadState(id: chunk.id, state: .uploading)
-
-            let grantURL = backendBaseURL.appendingPathComponent("api/v1/storage/grant-upload")
-
-            var grantReq = URLRequest(url: grantURL)
-            grantReq.httpMethod = "POST"
-            grantReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let grantPayload: [String: Any] = [
-                "meetingId": chunk.meetingId,
-                "chunkId": chunk.id,
-                "spaceId": spaceId
-            ]
-
-            do {
-                grantReq.httpBody = try JSONSerialization.data(withJSONObject: grantPayload)
-                let (grantData, grantRes) = try await session.data(for: grantReq)
-
-                guard let httpGrant = grantRes as? HTTPURLResponse, (200...299).contains(httpGrant.statusCode),
-                      let grantJson = try? JSONSerialization.jsonObject(with: grantData) as? [String: Any],
-                      let uploadUrlString = grantJson["uploadUrl"] as? String,
-                      let uploadUrl = URL(string: uploadUrlString),
-                      let objectKey = grantJson["objectKey"] as? String else {
-                    // Backend unavailable or grant failed: mark failed/queued
-                    store.updateChunkUploadState(id: chunk.id, state: .failed)
-                    await updateSyncStatus(.offline(pendingCount: pendingChunks.count))
-                    continue
-                }
-
-                // Upload encrypted .enc payload
-                let fileData = try Data(contentsOf: fileURL)
-                var uploadReq = URLRequest(url: uploadUrl)
-                uploadReq.httpMethod = "PUT"
-                uploadReq.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
-                uploadReq.setValue(chunk.checksumSha256, forHTTPHeaderField: "x-amz-checksum-sha256")
-                uploadReq.httpBody = fileData
-
-                let (_, uploadRes) = try await session.data(for: uploadReq)
-                if let httpUpload = uploadRes as? HTTPURLResponse, (200...299).contains(httpUpload.statusCode) {
-                    store.updateChunkUploadState(id: chunk.id, state: .uploaded, remoteObjectKey: objectKey)
-                } else {
-                    store.updateChunkUploadState(id: chunk.id, state: .failed)
-                }
-            } catch {
-                store.updateChunkUploadState(id: chunk.id, state: .failed)
-                await updateSyncStatus(.offline(pendingCount: pendingChunks.count))
-            }
-        }
-
-        let remaining = store.getPendingUploadChunks(limit: 10)
-        if remaining.isEmpty {
-            await updateSyncStatus(.synced)
-        } else {
-            await updateSyncStatus(.syncing(chunksRemaining: remaining.count))
-        }
+    nonisolated private static func pieces<Item>(_ items: [Item], of size: Int) -> [[Item]] {
+        stride(from: 0, to: items.count, by: size).map { Array(items[$0..<min($0 + size, items.count)]) }
     }
 
-    private func updateSyncStatus(_ newStatus: SyncStatus) async {
-        await MainActor.run {
-            self.syncStatus = newStatus
+    private enum Outcome {
+        case saved
+        /// This batch can't be accepted as it is. Others can.
+        case refused(String)
+        /// Nothing can be sent now.
+        case unavailable(String)
+    }
+
+    private func post(_ batch: [LocalDatabaseStore.OutboxEntry], to url: URL, token: String) async -> Outcome {
+        guard let spaceId = batch.first?.spaceId else { return .saved }
+        let store = self.store
+        let body: Data?
+        do {
+            body = try await Task.detached {
+                let payload = SyncPayload(entries: batch, spaceId: spaceId, store: store)
+                return payload.isEmpty ? nil : try payload.encoded()
+            }.value
+        } catch {
+            return .refused("An item could not be prepared.")
         }
+        guard let body else { return .saved }
+
+        var request = URLRequest(url: url, timeoutInterval: 60)
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        request.httpBody = body
+        do {
+            let (_, response) = try await send(request)
+            switch (response as? HTTPURLResponse)?.statusCode ?? 0 {
+            case 200...299: return .saved
+            case 401, 403: return .unavailable("The server did not accept the access token.")
+            case 400, 413, 422: return .refused("The server refused an item.")
+            case 300...399: return .unavailable("The server's address points somewhere else.")
+            case let code: return .unavailable("The server answered with an error (\(code)).")
+            }
+        } catch {
+            return .unavailable("The server could not be reached.")
+        }
+    }
+}
+
+/// A redirect would send the transcript to an address the user never entered.
+private final class RefuseRedirects: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest
+    ) async -> URLRequest? {
+        nil
     }
 }

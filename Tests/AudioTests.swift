@@ -488,3 +488,42 @@ struct AudioEngineTests {
         diarization.endMeeting(meetingId: meetingId)
     }
 }
+
+@Suite("Recording clock and voice comparison")
+struct RecordingClockTests {
+    @Test("Paused time is left out, and audio never starts before the recording resumed")
+    func pausedTime() {
+        let start = ContinuousClock.now
+        var clock = RecordingClock(startedAt: start)
+        clock.setPaused(true, at: start + .seconds(10))
+        #expect(clock.isPaused)
+        #expect(clock.elapsedMs(at: start + .seconds(25)) == 10_000)
+        clock.setPaused(false, at: start + .seconds(40))
+        #expect(!clock.isPaused)
+        #expect(clock.elapsedMs(at: start + .seconds(45)) == 15_000)
+        #expect(clock.startMs(ofAudioEndingAt: start + .seconds(40) + .milliseconds(50), lengthMs: 100) == 10_000)
+        #expect(clock.startMs(ofAudioEndingAt: start + .seconds(45), lengthMs: 100) == 14_900)
+    }
+
+    @Test("Silence before someone speaks doesn't change their voice")
+    func leadingSilence() throws {
+        let rate = 16_000.0
+        let voice = PCM16Fixture.voice(pitch: 130, seconds: 2, rate: rate)
+        let silence = Data(count: Int(rate) * 2 / 2)
+        let plain = try #require(VoiceprintEngine.extractVoiceprint(from: voice, sampleRate: rate))
+        let late = try #require(VoiceprintEngine.extractVoiceprint(from: silence + voice, sampleRate: rate))
+        #expect(VoiceprintEngine.similarity(between: plain, and: late) > 0.9)
+    }
+}
+
+private enum PCM16Fixture {
+    /// A steady tone with overtones, which is enough for the voice comparison.
+    static func voice(pitch: Double, seconds: Double, rate: Double) -> Data {
+        let samples = (0..<Int(seconds * rate)).map { index -> Int16 in
+            let time = Double(index) / rate
+            let wave = (1...8).reduce(0.0) { $0 + sin(2 * .pi * pitch * Double($1) * time) / Double($1) }
+            return Int16(wave * 6_000)
+        }
+        return samples.withUnsafeBufferPointer { Data(buffer: $0) }
+    }
+}

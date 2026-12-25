@@ -15,7 +15,11 @@ public enum MeetingRecording {
     }
 
     static func isMicrophone(_ chunk: AudioChunk) -> Bool {
-        chunk.trackId.hasPrefix("mic-")
+        source(ofTrack: chunk.trackId) == .microphone
+    }
+
+    static func source(ofTrack id: String) -> AudioSourceType {
+        id.hasPrefix("mic-") ? .microphone : .systemAudio
     }
 
     /// Removes the audio for good: the files, and the key that could open any copy of them.

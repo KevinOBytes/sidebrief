@@ -44,7 +44,7 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
             description: "Primary workspace for work meetings, architecture, and team discussions",
             retentionDays: 365,
             allowedProviders: ["elevenlabs", "openrouter", "openai", "anthropic"],
-            customPrompt: "You are an executive and technical copilot for Work meetings. Provide crisp, high-conviction answers, structured takeaways, and actionable follow-ups."
+            customPrompt: "These are work meetings. Give short, direct answers in plain words, and name the next step when there is one."
         )
     ]
 }
@@ -758,9 +758,10 @@ public struct TokenUsage: Codable, Sendable, Hashable {
 
 public enum SyncStatus: Equatable, Sendable {
     case idle
-    case syncing(chunksRemaining: Int)
-    case synced
-    case offline(pendingCount: Int)
+    case syncing(remaining: Int)
+    case synced(Date)
+    /// Nothing is lost: what is waiting is sent again later.
+    case waiting(items: Int, reason: String)
 }
 
 // MARK: - Speaker Profile

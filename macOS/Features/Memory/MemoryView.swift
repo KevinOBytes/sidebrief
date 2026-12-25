@@ -8,7 +8,7 @@ struct MemoryView: View {
     @State private var editedFact: MemoryFact?
 
     var body: some View {
-        List {
+        Form {
             Section {
                 ForEach(memory.connections) { connection in
                     ConnectionRow(connection: connection) { editedConnection = connection }
@@ -17,7 +17,7 @@ struct MemoryView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(found.name)
-                            Text("Found on this Mac, not connected").font(.callout).foregroundStyle(.secondary)
+                            Text("Found at \((found.location as NSString).abbreviatingWithTildeInPath)").font(.callout).foregroundStyle(.quiet)
                         }
                         Spacer()
                         Button("Connect") {
@@ -27,7 +27,6 @@ struct MemoryView: View {
                         }
                         .accessibilityLabel("Connect \(found.name)")
                     }
-                    .padding(.vertical, 4)
                 }
                 Menu("Add a source") {
                     ForEach(MemorySourceKind.connectable, id: \.self) { kind in
@@ -36,31 +35,31 @@ struct MemoryView: View {
                 }
                 .fixedSize()
             } header: {
-                Text("Sources").font(.headline)
+                Text("Sources")
             } footer: {
                 Text("Sources are searched on this Mac. Only short passages that match what is being discussed are sent to your AI model, with likely passwords and keys removed.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
             }
 
             Section {
                 ForEach(model.facts) { fact in
-                    HStack(alignment: .firstTextBaseline) {
-                        if fact.isPinned { Image(systemName: "pin.fill").foregroundStyle(.secondary).accessibilityLabel("Always used") }
+                    HStack {
+                        if fact.isPinned { Image(systemName: "pin.fill").foregroundStyle(.quiet).accessibilityLabel("Always used") }
                         VStack(alignment: .leading, spacing: 2) {
                             Text(fact.key)
-                            Text(fact.value).foregroundStyle(.secondary)
+                            Text(fact.value).foregroundStyle(.quiet)
                         }
                         Spacer()
                         Button("Edit") { editedFact = fact }.accessibilityLabel("Edit \(fact.key)")
                     }
-                    .padding(.vertical, 4)
                     .contextMenu { Button("Delete", role: .destructive) { model.deleteFact(fact) } }
                 }
                 Button("Add a fact") { editedFact = MemoryFact(spaceId: model.activeSpace.id, key: "", value: "", source: "manual") }
             } header: {
-                Text("Facts in \(model.activeSpace.name)").font(.headline)
+                Text("Facts in \(model.activeSpace.name)")
             }
         }
+        .formStyle(.grouped)
         .navigationTitle("Memory")
         .toolbar {
             if memory.isLoading {
@@ -85,12 +84,12 @@ private struct ConnectionRow: View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
                 Text(connection.name)
-                Text(status).font(.callout).foregroundStyle(hasProblem ? AnyShapeStyle(.orange) : AnyShapeStyle(.secondary))
+                Text(status).font(.callout).foregroundStyle(hasProblem ? AnyShapeStyle(.caution) : AnyShapeStyle(.quiet))
             }
             Spacer()
             Button("Edit", action: onEdit).accessibilityLabel("Edit \(connection.name)")
         }
-        .padding(.vertical, 4)
+        .help((connection.location as NSString).abbreviatingWithTildeInPath)
     }
 
     private var hasProblem: Bool {
@@ -149,7 +148,7 @@ private struct ConnectionEditor: View {
                         }
                     }
                 } footer: {
-                    Text(help).font(.callout).foregroundStyle(.secondary)
+                    Text(help).font(.callout).foregroundStyle(.quiet)
                 }
                 Section("Spaces that may use it") {
                     ForEach(model.spaces) { space in

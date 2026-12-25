@@ -15,11 +15,19 @@ struct OnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.title.bold())
-                Text(explanation).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .top, spacing: 16) {
+                Image(systemName: icon)
+                    .font(.system(size: 30))
+                    .foregroundStyle(.tint)
+                    .frame(width: 44, height: 44)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.title.bold())
+                    Text(explanation).foregroundStyle(.quiet).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .padding([.horizontal, .top], 28)
+            .padding([.horizontal, .top], 24)
+            .padding(.bottom, 4)
 
             switch step {
             case .permissions: Form { PermissionRows(checks: checks) }.formStyle(.grouped)
@@ -30,6 +38,8 @@ struct OnboardingView: View {
             HStack {
                 if let previous = Step(rawValue: step.rawValue - 1) { Button("Back") { step = previous } }
                 Spacer()
+                Text("Step \(step.rawValue + 1) of \(Step.allCases.count)").foregroundStyle(.quiet)
+                Spacer()
                 if let next = Step(rawValue: step.rawValue + 1) {
                     Button("Continue") { step = next }.keyboardShortcut(.defaultAction)
                 } else {
@@ -38,7 +48,7 @@ struct OnboardingView: View {
             }
             .padding(20)
         }
-        .frame(width: 600, height: 560)
+        .frame(width: 600, height: 500)
         .interactiveDismissDisabled()
     }
 
@@ -47,6 +57,14 @@ struct OnboardingView: View {
         case .permissions: "Let Sidebrief hear your meetings"
         case .transcription: "Choose who writes down what is said"
         case .assistant: "Choose who helps you answer"
+        }
+    }
+
+    private var icon: String {
+        switch step {
+        case .permissions: "waveform"
+        case .transcription: "text.quote"
+        case .assistant: "sparkles"
         }
     }
 

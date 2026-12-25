@@ -23,7 +23,7 @@ struct SpaceSettings: View {
             if let space = model.spaces.first(where: { $0.id == selected }) {
                 SpaceEditor(space: space).id(space.id)
             } else {
-                Text("Choose a space").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text("Choose a space").foregroundStyle(.quiet).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .onAppear { selected = selected ?? model.activeSpace.id }
@@ -45,9 +45,14 @@ private struct SpaceEditor: View {
         Form {
             TextField("Name", text: $space.name)
             Section {
-                TextField("Instructions", text: $space.customPrompt, axis: .vertical).lineLimit(3...8)
+                TextField("Instructions", text: $space.customPrompt, axis: .vertical)
+                    .lineLimit(3...8)
+                    .labelsHidden()
+                    .multilineTextAlignment(.leading)
+            } header: {
+                Text("Instructions")
             } footer: {
-                Text("What the assistant should know about you and these meetings, and how it should answer.").foregroundStyle(.secondary)
+                Text("What the assistant should know about you and these meetings, and how it should answer.").foregroundStyle(.quiet)
             }
             Section("Services this space may use") {
                 ForEach(Self.providers, id: \.0) { id, name in
@@ -72,11 +77,18 @@ private struct SpaceEditor: View {
                         .accessibilityLabel("Remove \(word.phrase)")
                     }
                 }
-                TextField("Add a word or name", text: $newWord).onSubmit(addWord)
+                HStack {
+                    TextField("New word", text: $newWord, prompt: Text("A name, product or term"))
+                        .labelsHidden()
+                        .multilineTextAlignment(.leading)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit(addWord)
+                    Button("Add", action: addWord).disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
             } header: {
                 Text("Vocabulary")
             } footer: {
-                Text("Names and terms the transcription should get right.").foregroundStyle(.secondary)
+                Text("Names and terms the transcription should get right.").foregroundStyle(.quiet)
             }
             if model.spaces.count > 1, space.id != ContextSpace.defaultSpaces[0].id {
                 Button("Delete this space", role: .destructive) { asksToDelete = true }
@@ -90,7 +102,9 @@ private struct SpaceEditor: View {
         .confirmationDialog("Delete \(space.name)?", isPresented: $asksToDelete) {
             Button("Delete space", role: .destructive) { model.delete(space) }
         } message: {
-            Text("Its meetings stay in the list of all meetings.")
+            Text(AppSettings.backendURL() == nil
+                ? "Its meetings stay in the list of all meetings."
+                : "Its meetings stay on this Mac, in the list of all meetings. The copies on your server are deleted.")
         }
     }
 

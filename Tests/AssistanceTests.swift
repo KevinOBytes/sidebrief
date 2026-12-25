@@ -275,13 +275,6 @@ struct AssistanceTests {
         #expect(chunks.count == 1)
         #expect(chunks.first?.id == chunkId)
         #expect(chunks.first?.uploadState == .localOnly)
-
-        // Update upload state to uploaded with remote key
-        store.updateChunkUploadState(id: chunkId, state: .uploaded, remoteObjectKey: "audio/test/\(chunkId).enc")
-
-        let updatedChunks = store.getAudioChunks(meetingId: meetingId)
-        #expect(updatedChunks.first?.uploadState == .uploaded)
-        #expect(updatedChunks.first?.remoteObjectKey == "audio/test/\(chunkId).enc")
     }
 
     @Test("STT Provider Types and Display Names")

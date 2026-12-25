@@ -54,6 +54,12 @@ public final class AppModel: ObservableObject {
         memory.$searchProblem
             .sink { [weak self] in self?.live.setMemoryProblem($0) }
             .store(in: &subscriptions)
+        // Waits for a pause, so that a meeting, its summary and quick edits go out together.
+        store.outboxChanges
+            .debounce(for: .seconds(3), scheduler: RunLoop.main)
+            .sink { MainActor.assumeIsolated { SyncEngine.shared.syncInBackground() } }
+            .store(in: &subscriptions)
+        SyncEngine.shared.syncInBackground()
         // Keys and settings can change while a meeting runs, and typing changes them once per letter.
         Publishers.Merge(
             NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).map { _ in () },
@@ -95,7 +101,6 @@ public final class AppModel: ObservableObject {
         selectedMeetingId = meeting.id
         if live.segments.isEmpty { return }
         summarize(meeting)
-        if AppSettings.backendURL() != nil { Task { await SyncEngine.shared.syncAll(spaceId: meeting.spaceId) } }
     }
 
     public func summarize(_ meeting: Meeting) {

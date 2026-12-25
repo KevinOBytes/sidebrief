@@ -10,6 +10,7 @@ struct MeetingDetailView: View {
         case transcript
     }
 
+    @AppStorage("live_text_scale_preference") private var scale = TextScalePreference.regular
     @State private var tab = Tab.summary
     @State private var title = ""
     @State private var segments: [TranscriptSegment] = []
@@ -19,6 +20,7 @@ struct MeetingDetailView: View {
     @State private var asksToDelete = false
     @State private var error: String?
     @State private var isExporting = false
+    @State private var isFinding = false
     @StateObject private var player = RecordingPlayer()
 
     private var isRunning: Bool { live.isActive && live.meeting?.id == meeting.id }
@@ -59,7 +61,7 @@ struct MeetingDetailView: View {
                     .textFieldStyle(.plain)
                     .font(.title2.bold())
                     .onSubmit { model.renameMeeting(meeting.id, to: title) }
-                Text(details).font(.callout).foregroundStyle(.secondary)
+                Text(details).font(.callout).foregroundStyle(.quiet)
             }
             Spacer()
             Picker("View", selection: $tab) {
@@ -69,6 +71,13 @@ struct MeetingDetailView: View {
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
+            Button("Find", systemImage: "magnifyingglass") {
+                isFinding = tab == .summary || !isFinding
+                tab = .transcript
+            }
+            .labelStyle(.iconOnly)
+            .keyboardShortcut("f")
+            .help("Find words in this transcript")
             if isExporting { ProgressView().controlSize(.small) }
             Menu("Export", systemImage: "square.and.arrow.up") {
                 ForEach(MeetingExportFormat.allCases) { format in
@@ -88,7 +97,7 @@ struct MeetingDetailView: View {
     private var details: String {
         let start = meeting.actualStartTime ?? meeting.createdAt
         var parts = [start.formatted(date: .long, time: .shortened)]
-        if let end = meeting.actualEndTime { parts.append(MeetingFormat.duration(end.timeIntervalSince(start))) }
+        if let length = meeting.length { parts.append(length) }
         if let space = model.spaces.first(where: { $0.id == meeting.spaceId }), model.spaces.count > 1 { parts.append(space.name) }
         if meeting.estimatedCostUSD > 0 { parts.append("about \(MeetingFormat.cost(meeting.estimatedCostUSD))") }
         return parts.joined(separator: ", ")
@@ -105,13 +114,18 @@ struct MeetingDetailView: View {
                 if model.summarizing.contains(meeting.id) {
                     HStack {
                         ProgressView().controlSize(.small)
-                        Text("Writing the summary").foregroundStyle(.secondary)
+                        Text("Writing the summary").foregroundStyle(.quiet)
                     }
-                } else if !segments.isEmpty, !isRunning {
-                    Button(summary == nil ? "Write a summary" : "Write it again") { model.summarize(meeting) }
+                } else if summary == nil, !segments.isEmpty, !isRunning {
+                    Button("Write a summary") { model.summarize(meeting) }.buttonStyle(.borderedProminent)
                 }
-                if let summary { SummarySections(summary: summary, onPlay: play) }
-                if segments.isEmpty { Text("Nothing was said in this meeting.").foregroundStyle(.secondary) }
+                if let summary {
+                    SummarySections(summary: summary, onPlay: play)
+                    if !model.summarizing.contains(meeting.id), !isRunning {
+                        Button("Write it again") { model.summarize(meeting) }
+                    }
+                }
+                if segments.isEmpty { Text("Nothing was said in this meeting.").foregroundStyle(.quiet) }
             }
             .textSelection(.enabled)
             .frame(maxWidth: 680, alignment: .leading)
@@ -123,22 +137,15 @@ struct MeetingDetailView: View {
     // MARK: - Transcript
 
     private var transcriptView: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(segments.enumerated()), id: \.element.id) { index, segment in
-                    TranscriptRow(
-                        segment: segment,
-                        showsSpeaker: index == 0 || segments[index - 1].speakerLabel != segment.speakerLabel,
-                        size: TextScalePreference.regular.transcriptBodySize,
-                        onRename: { speaker = SpeakerToName(label: $0) },
-                        onSelect: chunks.isEmpty ? nil : { play(segment.startOffsetMs) }
-                    )
-                }
-            }
-            .frame(maxWidth: 720, alignment: .leading)
-            .padding(.horizontal, 24)
-            .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, alignment: .leading)
+        TranscriptList(
+            segments: segments,
+            size: scale.transcriptBodySize,
+            isFinding: $isFinding,
+            onRename: { speaker = SpeakerToName(label: $0) },
+            onSelect: chunks.isEmpty ? nil : { play($0.startOffsetMs) }
+        )
+        .overlay {
+            if segments.isEmpty { ContentUnavailableView("Nothing was said", systemImage: "waveform") }
         }
     }
 
@@ -199,23 +206,29 @@ private struct SummarySections: View {
     var body: some View {
         Text(summary.overview).font(.title3).lineSpacing(3)
 
-        section("Key points", summary.keyPoints) { Text($0) }
+        section("Key points", summary.keyPoints) { bullet($0) }
         section("Decisions", summary.decisions) { decision in
             VStack(alignment: .leading, spacing: 2) {
                 Text(decision.status == "confirmed" ? decision.title : "\(decision.title) (\(decision.status))").fontWeight(.medium)
-                if !decision.rationale.isEmpty { Text(decision.rationale).foregroundStyle(.secondary) }
+                if !decision.rationale.isEmpty { Text(decision.rationale).foregroundStyle(.quiet) }
                 source(decision.evidenceQuote, at: decision.timestampOffsetMs)
             }
         }
         section("Actions", summary.actionItems) { action in
-            VStack(alignment: .leading, spacing: 2) {
-                Text(action.task).fontWeight(.medium)
-                let details = [action.assignee, action.dueDate.map { "due \($0)" }].compactMap { $0 }.joined(separator: ", ")
-                if !details.isEmpty { Text(details).foregroundStyle(.secondary) }
-                source(action.evidenceQuote, at: action.timestampOffsetMs)
+            let isDone = action.status == "completed"
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
+                    .foregroundStyle(.quiet)
+                    .accessibilityLabel(isDone ? "Done" : "Open")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(action.task).fontWeight(.medium)
+                    let details = [action.assignee, action.dueDate.map { "due \($0)" }].compactMap { $0 }.joined(separator: ", ")
+                    if !details.isEmpty { Text(details).foregroundStyle(.quiet) }
+                    source(action.evidenceQuote, at: action.timestampOffsetMs)
+                }
             }
         }
-        section("Open questions", summary.unresolvedQuestions) { Text($0) }
+        section("Open questions", summary.unresolvedQuestions) { bullet($0) }
 
         if let email = summary.followUpEmailDraft, !email.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -229,6 +242,13 @@ private struct SummarySections: View {
                 }
                 Text(email)
             }
+        }
+    }
+
+    private func bullet(_ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("\u{2022}").foregroundStyle(.quiet).accessibilityHidden(true)
+            Text(text)
         }
     }
 

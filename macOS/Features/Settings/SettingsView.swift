@@ -34,10 +34,10 @@ private struct GeneralSettings: View {
             Toggle("Open Sidebrief when you log in", isOn: Binding(get: { launch.isEnabled }, set: launch.setEnabled))
             Section {
                 LabeledContent("API keys from a .env file") { Button("Import", action: importKeys) }
-                if let importResult { Text(importResult).foregroundStyle(.secondary) }
-                if let problem = credentials.errorMessage { Text(problem).foregroundStyle(.orange) }
+                if let importResult { Text(importResult).foregroundStyle(.quiet) }
+                if let problem = credentials.errorMessage { Text(problem).foregroundStyle(.caution) }
             } footer: {
-                Text("Keys are kept in the Keychain. Importing never replaces a key you already have.").foregroundStyle(.secondary)
+                Text("Keys are kept in the Keychain. Importing never replaces a key you already have.").foregroundStyle(.quiet)
             }
         }
         .formStyle(.grouped)
@@ -71,18 +71,21 @@ struct TranscriptionSettings: View {
                 }
                 switch provider {
                 case .appleSpeech: EmptyView()
-                case .elevenlabs: SecureField("ElevenLabs API key", text: $elevenLabsKey)
-                case .whisper: SecureField("OpenAI API key", text: $openAIKey)
+                case .elevenlabs: SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: Text("Paste your key"))
+                case .whisper: SecureField("OpenAI API key", text: $openAIKey, prompt: Text("Paste your key"))
                 }
             } footer: {
-                Text(about).foregroundStyle(.secondary)
+                Text(about).foregroundStyle(.quiet)
             }
-            Picker("Spoken language", selection: $language) {
-                Text(provider == .appleSpeech ? "This Mac's language" : "Detect it").tag("")
-                Divider()
-                ForEach(LanguageChoice.all) { Text($0.name).tag($0.id) }
+            Section {
+                Picker("Spoken language", selection: $language) {
+                    Text(provider == .appleSpeech ? "This Mac's language" : "Detect it").tag("")
+                    Divider()
+                    ForEach(LanguageChoice.all) { Text($0.name).tag($0.id) }
+                }
+            } footer: {
+                Text("Changes apply to the next meeting.").foregroundStyle(.quiet)
             }
-            Text("Changes apply to the next meeting.").foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
     }
@@ -117,7 +120,7 @@ struct AssistantSettings: View {
                 }
             } footer: {
                 Text("The transcript and matching memory passages are sent to this service. OpenRouter gives you ChatGPT, Claude and Gemini with one key.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
             }
             Section("Models") {
                 ModelPicker(title: "During meetings", key: SettingsKey.liveModel(provider), provider: provider)
@@ -145,7 +148,7 @@ private struct KeyField: View {
         _key = Credential(account)
     }
 
-    var body: some View { SecureField(title, text: $key) }
+    var body: some View { SecureField(title, text: $key, prompt: Text("Paste it here")) }
 }
 
 private struct ModelPicker: View {
@@ -209,7 +212,7 @@ struct ConnectionCheck: View {
             }
         } label: {
             Text("Connection")
-            if let result { Text(result).foregroundStyle(worked ? .green : .orange) }
+            if let result { Text(result).foregroundStyle(worked ? Color.good : Color.caution) }
         }
     }
 
@@ -241,9 +244,11 @@ struct AudioSettings: View {
             Section {
                 test("Microphone", .microphone, checks.toggleMicrophoneTest)
                 test("The Mac's sound", .systemAudio, checks.toggleSystemAudioTest)
+            } header: {
+                Text("Test")
             } footer: {
                 Text("Speak, or play something, and the bar should move. Recordings use the microphone chosen in System Settings, Sound.")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(.quiet)
             }
         }
         .formStyle(.grouped)
@@ -260,7 +265,7 @@ struct AudioSettings: View {
             }
         } label: {
             Text(title)
-            if let problem = checks.problems[source] { Text(problem).foregroundStyle(.orange) }
+            if let problem = checks.problems[source] { Text(problem).foregroundStyle(.caution) }
         }
     }
 }
@@ -269,10 +274,12 @@ struct PermissionRows: View {
     @ObservedObject var checks: AudioChecks
 
     var body: some View {
-        row("Microphone", "Records you.", checks.isMicrophoneAllowed, .microphone) { checks.askForMicrophone() }
+        row("Microphone", "Records you.", checks.isMicrophoneAllowed, .microphone, canAsk: checks.canAskForMicrophone) {
+            checks.askForMicrophone()
+        }
         row("The Mac's sound", "Records the other people in a call. macOS calls this screen recording. Reopen Sidebrief after you allow it.",
-            checks.isSystemAudioAllowed, .systemAudio) { checks.askForSystemAudio() }
-        row("Speech recognition", "Only for Apple's transcription.", checks.isSpeechAllowed, .speech) {
+            checks.isSystemAudioAllowed, .systemAudio, canAsk: checks.canAskForSystemAudio) { checks.askForSystemAudio() }
+        row("Speech recognition", "Only for Apple's transcription.", checks.isSpeechAllowed, .speech, canAsk: checks.canAskForSpeech) {
             checks.askForSpeech()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -281,16 +288,17 @@ struct PermissionRows: View {
     }
 
     private func row(
-        _ title: String, _ reason: String, _ isAllowed: Bool, _ settings: PrivacySettings, ask: @escaping () -> Void
+        _ title: String, _ reason: String, _ isAllowed: Bool, _ settings: PrivacySettings,
+        canAsk: Bool, ask: @escaping () -> Void
     ) -> some View {
         LabeledContent {
             if isAllowed {
-                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.good)
+            } else if canAsk {
+                Button("Allow", action: ask).accessibilityLabel("Allow \(title)")
             } else {
-                HStack {
-                    Button("Allow", action: ask).accessibilityLabel("Allow \(title)")
-                    Button("Open System Settings") { settings.open() }
-                }
+                // macOS asks only once. After that, only System Settings can change the answer.
+                Button("Open System Settings") { settings.open() }
             }
         } label: {
             Text(title)
@@ -303,20 +311,40 @@ private struct ServerSettings: View {
     @AppStorage(SettingsKey.backendAddress) private var address = ""
     @ObservedObject private var license = LicenseManager.shared
     @ObservedObject private var updates = UpdateCheckerService.shared
+    @ObservedObject private var sync = SyncEngine.shared
     @State private var key = ""
+
+    private var isSyncing: Bool {
+        if case .syncing = sync.status { return true }
+        return false
+    }
+
+    private var syncText: String {
+        switch sync.status {
+        case .idle: return "Nothing copied since Sidebrief opened"
+        case .syncing(let remaining): return "Copying, \(remaining) to go"
+        case .synced(let date): return "Up to date at \(date.formatted(date: .omitted, time: .shortened))"
+        case .waiting(let items, let reason): return "\(items) waiting. \(reason)"
+        }
+    }
 
     var body: some View {
         Form {
             Section {
                 TextField("Address", text: $address, prompt: Text("https://"))
                 if !address.isEmpty, AppSettings.backendURL() == nil {
-                    Text("Use https, or http for a server on this Mac.").foregroundStyle(.orange)
+                    Text("Use https, or http for a server on this Mac.").foregroundStyle(.caution)
                 }
+                KeyField(title: "Access token", account: .server)
             } footer: {
-                Text("Optional. When you run your own Sidebrief server, meeting details and encrypted audio are copied to it. Without an address nothing leaves this Mac except what the transcription and AI services need.")
-                    .foregroundStyle(.secondary)
+                Text("Optional. When you run your own Sidebrief server, transcripts, summaries and saved facts are copied to it, and that server can read them. Recordings always stay on this Mac. Without an address nothing leaves this Mac except what the transcription and AI services need.")
+                    .foregroundStyle(.quiet)
             }
             if AppSettings.backendURL() != nil {
+                Section("Copy") {
+                    LabeledContent("Status", value: syncText)
+                    Button("Copy now") { sync.syncInBackground() }.disabled(isSyncing)
+                }
                 Section("License") {
                     if license.isLicensed {
                         LabeledContent("Key", value: license.maskedKey)
@@ -325,12 +353,12 @@ private struct ServerSettings: View {
                         TextField("Key", text: $key)
                         Button("Activate") { Task { _ = await license.activate(key: key) } }.disabled(key.isEmpty || license.isValidating)
                     }
-                    if let message = license.statusMessage { Text(message).foregroundStyle(.secondary) }
+                    if let message = license.statusMessage { Text(message).foregroundStyle(.quiet) }
                 }
                 Section("Updates") {
                     Button("Check for updates") { Task { await updates.checkForUpdates(userInitiated: true) } }
                         .disabled(updates.isChecking)
-                    if let message = updates.statusMessage { Text(message).foregroundStyle(.secondary) }
+                    if let message = updates.statusMessage { Text(message).foregroundStyle(.quiet) }
                 }
             }
         }

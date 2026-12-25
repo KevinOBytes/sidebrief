@@ -9,28 +9,27 @@ struct FloatingAssistantView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(live.isActive ? MeetingFormat.duration(live.elapsed) : "No meeting")
-                    .monospacedDigit()
-                    .foregroundStyle(live.phase == .recording ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
-                if live.isSuggesting { ProgressView().controlSize(.small) }
+            HStack(spacing: 8) {
+                status
+                if live.isSuggesting { ProgressView().controlSize(.small).accessibilityLabel("Working") }
                 Spacer()
-                Toggle("Ask", systemImage: "text.bubble", isOn: $showsQuestions).help("Ask a question")
-                Button("Help me answer", systemImage: "sparkles") { live.requestHelp() }
-                    .help("Help me answer")
+                Button("Help me answer") { live.requestHelp() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!live.isActive)
+                Toggle("Ask", isOn: $showsQuestions).toggleStyle(.button).help("Ask a question")
                 Button("Close", systemImage: "xmark") { model.toggleFloatingPanel() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .help("Close this panel. The meeting goes on.")
             }
-            .labelStyle(.iconOnly)
-            .toggleStyle(.button)
-            .buttonStyle(.borderless)
+            .controlSize(.small)
             .padding(.horizontal, 14)
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            .padding(.vertical, 10)
 
             Divider()
 
             ForEach([MeetingProblem.microphone, .systemAudio, .transcription, .suggestions], id: \.self) { problem in
-                if let text = live.problems[problem] { NoticeRow(text: text) }
+                if let text = live.problems[problem] { ProblemRow(problem: problem, text: text) }
             }
 
             if showsQuestions {
@@ -38,11 +37,13 @@ struct FloatingAssistantView: View {
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 16) {
-                        if let card = live.pinnedSuggestion ?? live.suggestion {
-                            SuggestionView(card: card, size: scale.suggestionBodySize)
+                        if let pinned = live.pinnedSuggestion {
+                            SuggestionView(card: pinned, size: scale.suggestionBodySize)
+                        } else if let card = live.suggestion {
+                            LatestSuggestion(latest: card, size: scale.suggestionBodySize)
                         } else {
                             Text(live.isActive ? "Listening" : "Start a meeting to get suggestions here.")
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(.quiet)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -53,7 +54,7 @@ struct FloatingAssistantView: View {
             if live.translationLanguage != nil, let latest = live.segments.last(where: { $0.translation != nil }) {
                 Divider()
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(latest.speakerLabel).font(.callout.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(latest.speakerLabel).font(.callout.weight(.semibold)).foregroundStyle(.quiet)
                     Text(latest.translation ?? "")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -62,5 +63,19 @@ struct FloatingAssistantView: View {
         }
         .background(.regularMaterial)
         .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        let time = MeetingFormat.duration(live.elapsed)
+        switch live.phase {
+        case .recording:
+            Label("Recording \(time)", systemImage: "circle.fill").foregroundStyle(.red).monospacedDigit()
+        case .paused:
+            Label("Paused \(time)", systemImage: "pause.fill").foregroundStyle(.quiet).monospacedDigit()
+        case .starting: Text("Starting").foregroundStyle(.quiet)
+        case .finishing: Text("Finishing").foregroundStyle(.quiet)
+        case .idle: Text("No meeting").foregroundStyle(.quiet)
+        }
     }
 }
