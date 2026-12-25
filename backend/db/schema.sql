@@ -203,7 +203,7 @@ CREATE TABLE IF NOT EXISTS document_chunks (
 -- Tombstones for Idempotent Sync and Zombie Prevention
 CREATE TABLE IF NOT EXISTS tombstones (
     id TEXT PRIMARY KEY,
-    entity_type TEXT NOT NULL, -- 'meeting', 'track', 'chunk', 'document'
+    entity_type TEXT NOT NULL, -- 'meeting', 'memory' or 'space'
     space_id TEXT NOT NULL,
     deleted_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -265,6 +265,11 @@ ALTER TABLE licenses ADD COLUMN IF NOT EXISTS machine_name TEXT;
 ALTER TABLE licenses ADD COLUMN IF NOT EXISTS last_ip TEXT;
 ALTER TABLE licenses ADD COLUMN IF NOT EXISTS use_count INT NOT NULL DEFAULT 0;
 ALTER TABLE licenses ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ;
+ALTER TABLE licenses ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
+ALTER TABLE transcript_segments ADD COLUMN IF NOT EXISTS translation TEXT;
+-- An id is deleted in one space and for one kind of item, never everywhere.
+ALTER TABLE tombstones DROP CONSTRAINT IF EXISTS tombstones_pkey;
+ALTER TABLE tombstones ADD CONSTRAINT tombstones_pkey PRIMARY KEY (space_id, entity_type, id);
 
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_meetings_space_id ON meetings(space_id);
