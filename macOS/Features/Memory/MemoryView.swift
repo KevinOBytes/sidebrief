@@ -28,15 +28,15 @@ struct MemoryView: View {
                         .accessibilityLabel("Connect \(found.name)")
                     }
                 }
-                Menu("Add a source") {
-                    ForEach(MemorySourceKind.connectable, id: \.self) { kind in
-                        Button(kind.displayName) { editedConnection = .new(kind, spaceId: model.activeSpace.id) }
+                LabeledContent("Another source") {
+                    Menu("Add") {
+                        ForEach(MemorySourceKind.connectable, id: \.self) { kind in
+                            Button(kind.displayName) { editedConnection = .new(kind, spaceId: model.activeSpace.id) }
+                        }
                     }
+                    .fixedSize()
+                    .accessibilityLabel("Add a source")
                 }
-                .menuStyle(.button)
-                .buttonStyle(.bordered)
-                .fixedSize()
-                .frame(maxWidth: .infinity, alignment: .leading)
             } header: {
                 Text("Sources")
             } footer: {

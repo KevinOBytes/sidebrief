@@ -30,7 +30,8 @@ public enum SettingsKey {
     public static let isTranslating = "live_translation_enabled"
     public static let translationLanguage = "live_translation_language"
     public static let backendAddress = "backend_api_url"
-    public static let hasCompletedOnboarding = "has_completed_onboarding"
+    /// A new name since 1.1, so that people who used an earlier version also see the new setup once.
+    public static let hasCompletedOnboarding = "has_completed_setup_1_1"
 
     public static func liveModel(_ provider: LLMProviderType) -> String { "live_model_\(provider.rawValue)" }
     public static func summaryModel(_ provider: LLMProviderType) -> String { "summary_model_\(provider.rawValue)" }

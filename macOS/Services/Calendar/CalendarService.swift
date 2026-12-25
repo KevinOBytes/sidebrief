@@ -110,6 +110,7 @@ public final class CalendarService: ObservableObject, @unchecked Sendable {
     // MARK: - Event Fetching
 
     public func fetchUpcomingMeetings() {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
 

@@ -111,7 +111,7 @@ private struct ReadyView: View {
                 }
                 .textFieldStyle(.roundedBorder)
                 .labelsHidden()
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
                 upcoming
                 recent
