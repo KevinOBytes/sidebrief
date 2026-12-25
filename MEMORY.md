@@ -18,6 +18,9 @@ or meeting content belong here.
   exports.
 - **Track IDs start with `mic-` or `system-`**, because a saved piece keeps only the ID, and playback has to know the side.
 - **Memory is opt-in per space.** Found sources are offered, never connected automatically.
+- **Sync is one-way and keeps ids only.** The outbox never holds content. An entry leaves it only after the server
+  confirmed it, and a newer change gets a new entry, so a slow answer can't clear it. Audio is never sent.
+- **Paused time doesn't count** (`RecordingClock`), so the transcript, the timer and playback agree.
 - **No server by default.** The old default, `localhost:3100`, is also the address of the Honcho console.
 - **Tests never open live data.** `AppDataLocation` gives every process except the app a temporary folder and an in-memory
   Keychain.

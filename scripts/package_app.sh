@@ -149,17 +149,21 @@ EOF_CONF
     codesign -d -r- "$APP_BUNDLE"
 fi
 
-# 6. Install to /Applications
-echo "--> Installing to /Applications/Sidebrief.app..."
-pkill -f SidebriefApp || true
-sleep 0.5
-rm -rf /Applications/Sidebrief.app
-cp -R "$APP_BUNDLE" /Applications/Sidebrief.app
-xattr -cr /Applications/Sidebrief.app 2>/dev/null || true
-
-if [ -f "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" ]; then
-    echo "--> Refreshing LaunchServices register..."
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Sidebrief.app || true
+if [ "${1:-}" != "--install" ]; then
+    echo "=== Package complete: $APP_BUNDLE ==="
+    exit 0
 fi
 
-echo "=== Package & Install Complete: /Applications/Sidebrief.app ==="
+# 6. Replace the installed copy. The app is asked to quit, never killed.
+INSTALLED="/Applications/Sidebrief.app"
+if pgrep -x SidebriefApp > /dev/null; then
+    osascript -e 'tell application id "com.sidebrief.macos" to quit' || true
+    for _ in $(seq 1 30); do pgrep -x SidebriefApp > /dev/null || break; sleep 1; done
+    if pgrep -x SidebriefApp > /dev/null; then
+        echo "Error: Sidebrief is still running. Quit it, then run this again."
+        exit 1
+    fi
+fi
+rm -rf "$INSTALLED"
+cp -R "$APP_BUNDLE" "$INSTALLED"
+echo "=== Installed: $INSTALLED ==="

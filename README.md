@@ -50,7 +50,8 @@ sources and allowed services. A meeting never searches the memory of another spa
 - The recent transcript, and short memory passages that match it, go to the AI service you choose. Likely passwords and
   keys are removed first. That removal catches common formats, not every secret.
 - Search words from the meeting go to your Honcho server when it is connected.
-- Meeting details and encrypted audio go to your own Sidebrief server only when you enter its address in Settings.
+- Finished transcripts, summaries and saved facts go to your own Sidebrief server only when you enter its address and
+  access token in Settings. That server can read them. Recordings never leave your Mac this way.
 
 Tell people that you are recording. Many places require their consent.
 
@@ -62,6 +63,7 @@ You need Xcode or its command line tools, with Swift 6.
 swift build                  # compile
 swift test                   # run the tests; they use temporary data, never your own
 ./scripts/package_app.sh     # create dist/Sidebrief.app
+./scripts/package_app.sh --install   # also replace the copy in /Applications
 ./scripts/build_dmg.sh       # create the installer
 ```
 

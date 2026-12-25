@@ -84,10 +84,8 @@ rm -rf "$STAGING_DIR"
 
 # 5. Distribute to backend and website download folders
 echo "--> Copying DMG to public download directories..."
-mkdir -p "$ROOT_DIR/backend/public/downloads"
 mkdir -p "$ROOT_DIR/website/downloads"
 
-cp "$DMG_PATH" "$ROOT_DIR/backend/public/downloads/Sidebrief.dmg"
 cp "$DMG_PATH" "$ROOT_DIR/website/downloads/Sidebrief.dmg"
 
 # 6. Verify and output stats
@@ -98,4 +96,4 @@ echo "=== DMG Build Successful ==="
 echo "Path:   $DMG_PATH"
 echo "Size:   $DMG_SIZE"
 echo "SHA256: $DMG_SHA"
-echo "Public: $ROOT_DIR/backend/public/downloads/Sidebrief.dmg"
+echo "Public: $ROOT_DIR/website/downloads/Sidebrief.dmg"
