@@ -9,48 +9,36 @@ struct PeopleView: View {
     @State private var player: AVAudioPlayer?
 
     var body: some View {
-        Form {
-            Section {
+        Page(
+            title: "People",
+            about: "Name a speaker in a transcript, and Sidebrief keeps a voice sample to recognize that person in this space. Voices are compared on this Mac. The match is a guess, so check names that matter."
+        ) {
+            RowGroup(model.spaces.count > 1 ? "People in \(model.activeSpace.name)" : "People you know") {
                 ForEach(people) { person in
                     HStack(spacing: 12) {
                         Initials(name: person.name)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(person.name)
-                            Text(details(person)).font(.callout).foregroundStyle(.quiet)
-                        }
-                        Spacer()
-                        if let sample = person.voiceSampleWavData {
-                            Button("Play voice", systemImage: "play.circle") {
-                                player = try? AVAudioPlayer(data: sample)
-                                player?.play()
+                        DetailRow(title: person.name, detail: details(person)) {
+                            if let sample = person.voiceSampleWavData {
+                                Button("Play voice", systemImage: "play.circle") {
+                                    player = try? AVAudioPlayer(data: sample)
+                                    player?.play()
+                                }
+                                .labelStyle(.iconOnly)
+                                .buttonStyle(.borderless)
+                                .help("Play the voice sample")
                             }
-                            .labelStyle(.iconOnly)
-                            .buttonStyle(.borderless)
+                            Button("Edit") { edited = person }.accessibilityLabel("Edit \(person.name)")
                         }
-                        Button("Edit") { edited = person }.accessibilityLabel("Edit \(person.name)")
                     }
                 }
-                Button("Add a person") { edited = SpeakerProfile(spaceId: model.activeSpace.id, name: "") }
-            } footer: {
-                Text("Name a speaker in a transcript and Sidebrief keeps a voice sample to recognize that person in this space. Voices are compared on this Mac. The match is a guess, so check names that matter.")
-                    .foregroundStyle(.quiet)
-            }
-        }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
-        .overlay {
-            if people.isEmpty {
-                ContentUnavailableView {
-                    Label("No people yet", systemImage: "person.2")
-                } description: {
-                    Text("Select a speaker's name in a transcript to say who it is.")
-                } actions: {
-                    Button("Add a person") { edited = SpeakerProfile(spaceId: model.activeSpace.id, name: "") }
+                if people.isEmpty {
+                    Text("Nobody yet. In a transcript, click a speaker's name to say who it is.").foregroundStyle(.quiet)
                 }
-                .background(.background)
+            } accessory: {
+                Button("Add") { edited = SpeakerProfile(spaceId: model.activeSpace.id, name: "") }.accessibilityLabel("Add a person")
             }
         }
-        .navigationTitle("People in \(model.activeSpace.name)")
+        .navigationTitle("People")
         .onAppear(perform: load)
         .onChange(of: model.activeSpace.id) { load() }
         .sheet(item: $edited, onDismiss: load) { PersonEditor(person: $0) }

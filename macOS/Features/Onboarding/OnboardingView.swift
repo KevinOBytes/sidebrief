@@ -30,24 +30,25 @@ struct OnboardingView: View {
             .padding(.bottom, 4)
 
             switch step {
-            case .permissions: Form { PermissionRows(checks: checks) }.formStyle(.grouped)
-            case .transcription: TranscriptionSettings()
-            case .assistant: AssistantSettings()
+            case .permissions: Form { PermissionRows(checks: checks) }.formStyle(.grouped).scrollContentBackground(.hidden)
+            case .transcription: TranscriptionSettings().scrollContentBackground(.hidden)
+            case .assistant: AssistantSettings().scrollContentBackground(.hidden)
             }
 
             HStack {
                 if let previous = Step(rawValue: step.rawValue - 1) { Button("Back") { step = previous } }
                 Spacer()
                 if let next = Step(rawValue: step.rawValue + 1) {
-                    Button("Continue") { step = next }.keyboardShortcut(.defaultAction)
+                    Button("Continue") { step = next }.buttonStyle(MainActionStyle()).keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Done", action: onDone).keyboardShortcut(.defaultAction)
+                    Button("Done", action: onDone).buttonStyle(MainActionStyle()).keyboardShortcut(.defaultAction)
                 }
             }
             .overlay { Text("Step \(step.rawValue + 1) of \(Step.allCases.count)").foregroundStyle(.quiet) }
             .padding(20)
         }
         .frame(width: 600, height: 500)
+        .card()
     }
 
     private var title: String {

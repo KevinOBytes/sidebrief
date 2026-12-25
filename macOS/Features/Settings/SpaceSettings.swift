@@ -54,7 +54,7 @@ private struct SpaceEditor: View {
             } header: {
                 Text("Instructions")
             } footer: {
-                Text("What the assistant should know about you and these meetings, and how it should answer.").foregroundStyle(.quiet)
+                Text("What the assistant should know about you and these meetings, and how it should answer.").footnote()
             }
             Section("Services this space may use") {
                 ForEach(Self.providers, id: \.0) { id, name in
@@ -90,7 +90,7 @@ private struct SpaceEditor: View {
             } header: {
                 Text("Vocabulary")
             } footer: {
-                Text("Names and terms the transcription should get right.").foregroundStyle(.quiet)
+                Text("Names and terms the transcription should get right.").footnote()
             }
             if model.spaces.count > 1, space.id != ContextSpace.defaultSpaces[0].id {
                 Button("Delete this space", role: .destructive) { asksToDelete = true }

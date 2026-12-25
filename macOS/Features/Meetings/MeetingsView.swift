@@ -7,6 +7,28 @@ struct MeetingsView: View {
     @State private var spaceId = ""
 
     var body: some View {
+        Group {
+            if model.meetings.isEmpty {
+                ContentUnavailableView {
+                    Label("No meetings yet", systemImage: "clock")
+                } description: {
+                    Text("The meetings you record appear here, with their transcript, summary and recording.")
+                } actions: {
+                    Button("Start a meeting") { model.section = .live }.buttonStyle(MainActionStyle())
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                split.searchable(text: $query, prompt: "Titles, words and summaries")
+            }
+        }
+        .navigationTitle("Meetings")
+        .onAppear {
+            model.reloadMeetings()
+            if model.selectedMeetingId == nil { model.selectedMeetingId = model.meetings.first?.id }
+        }
+    }
+
+    private var split: some View {
         HSplitView {
             VStack(spacing: 0) {
                 if model.spaces.count > 1 {
@@ -29,12 +51,6 @@ struct MeetingsView: View {
                 }
             }
             .frame(minWidth: 420, maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .navigationTitle("Meetings")
-        .searchable(text: $query, prompt: "Titles, words and summaries")
-        .onAppear {
-            model.reloadMeetings()
-            if model.selectedMeetingId == nil { model.selectedMeetingId = model.meetings.first?.id }
         }
     }
 

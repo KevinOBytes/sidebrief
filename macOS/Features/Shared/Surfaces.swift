@@ -23,11 +23,12 @@ struct MainActionStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let isLarge = controlSize == .large
+        let isSmall = controlSize == .small
         configuration.label
-            .font(isLarge ? .title3.weight(.semibold) : .body.weight(.medium))
+            .font(isLarge ? .title3.weight(.semibold) : isSmall ? .callout.weight(.medium) : .body.weight(.medium))
             .foregroundStyle(.white)
-            .padding(.horizontal, isLarge ? 20 : 12)
-            .padding(.vertical, isLarge ? 10 : 5)
+            .padding(.horizontal, isLarge ? 20 : isSmall ? 9 : 12)
+            .padding(.vertical, isLarge ? 10 : isSmall ? 2 : 4)
             .background(color, in: .rect(cornerRadius: isLarge ? 9 : 6))
             .brightness(configuration.isPressed ? -0.12 : 0)
             .opacity(isEnabled ? 1 : 0.45)

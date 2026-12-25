@@ -21,7 +21,6 @@ struct LiveMeetingView: View {
             }
         }
         .navigationTitle(live.meeting?.title ?? "Live meeting")
-        .toolbar(removing: live.meeting == nil ? .title : nil)
         .toolbar { toolbar }
     }
 
@@ -90,87 +89,70 @@ private struct ReadyView: View {
     @State private var agenda = ""
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 32) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Start a meeting").font(.largeTitle.bold())
-                    Text("Sidebrief records your microphone and the Mac's sound, writes down what is said and helps you answer. Tell the others that you are recording.")
-                        .foregroundStyle(.quiet)
-                        .fixedSize(horizontal: false, vertical: true)
+        Page(
+            title: "Start a meeting",
+            about: "Sidebrief records your microphone and the Mac's sound, writes down what is said and helps you answer. Tell the others that you are recording."
+        ) {
+            if let error = live.startError { NoticeRow(text: error).clipShape(.rect(cornerRadius: 10)) }
+            VStack(alignment: .leading, spacing: 20) {
+                form
+                Button {
+                    model.startMeeting(title: title, agenda: agenda)
+                } label: {
+                    Label("Start recording", systemImage: "record.circle")
                 }
-
-                if let error = live.startError { NoticeRow(text: error).clipShape(.rect(cornerRadius: 10)) }
-
-                VStack(alignment: .leading, spacing: 20) {
-                    form
-                    Button {
-                        model.startMeeting(title: title, agenda: agenda)
-                    } label: {
-                        Label("Start recording", systemImage: "record.circle")
-                    }
-                    .buttonStyle(MainActionStyle.record)
-                    .controlSize(.large)
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(live.isActive)
-                }
-
-                upcoming
-                recent
+                .buttonStyle(MainActionStyle.record)
+                .controlSize(.large)
+                .keyboardShortcut(.defaultAction)
+                .disabled(live.isActive)
             }
-            .frame(maxWidth: 640, alignment: .leading)
-            .padding(.horizontal, 40)
-            .padding(.vertical, 36)
-            .frame(maxWidth: .infinity)
+            upcoming
+            recent
         }
     }
 
     private var form: some View {
-        VStack(spacing: 0) {
-            row("Title") { TextField("Title", text: $title, prompt: Text("Optional")) }
-            Divider().padding(.leading, 14)
-            row("Agenda") {
-                TextField("Agenda", text: $agenda, prompt: Text("Optional, helps the summary"), axis: .vertical).lineLimit(1...6)
+        RowGroup {
+            field("Title") { TextField("Title", text: $title, prompt: hint("Optional")) }
+            field("Agenda") {
+                TextField("Agenda", text: $agenda, prompt: hint("Optional, helps the summary"), axis: .vertical).lineLimit(1...6)
             }
-            Divider().padding(.leading, 14)
-            if model.spaces.count > 1 {
-                row("Space") { SpacePicker().fixedSize() }
-                Divider().padding(.leading, 14)
-            }
-            row("Translate into") { TranslationPicker().fixedSize() }
+            if model.spaces.count > 1 { field("Space") { SpacePicker().fixedSize() } }
+            field("Translate into") { TranslationPicker().fixedSize() }
         }
         .textFieldStyle(.plain)
         .labelsHidden()
-        .card()
     }
 
-    private func row(_ title: String, @ViewBuilder field: () -> some View) -> some View {
+    private func hint(_ text: String) -> Text { Text(text).foregroundStyle(.quiet) }
+
+    private func field(_ title: String, @ViewBuilder control: () -> some View) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 16) {
-            Text(title).foregroundStyle(.quiet).frame(width: 96, alignment: .leading)
-            field().frame(maxWidth: .infinity, alignment: .leading)
+            Text(title).fontWeight(.medium).frame(width: 100, alignment: .leading)
+            control().frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 42)
     }
 
     @ViewBuilder
     private var recent: some View {
         if !model.meetings.isEmpty {
-            list("Recent meetings", Array(model.meetings.prefix(4))) { meeting in
-                Button {
-                    model.selectedMeetingId = meeting.id
-                    model.section = .meetings
-                } label: {
-                    HStack {
-                        Text(meeting.title).lineLimit(1)
-                        Spacer()
-                        Text((meeting.actualStartTime ?? meeting.createdAt).formatted(date: .abbreviated, time: .shortened))
-                            .foregroundStyle(.quiet)
-                        Image(systemName: "chevron.right").font(.callout).foregroundStyle(.quiet)
+            RowGroup("Recent meetings") {
+                ForEach(model.meetings.prefix(4)) { meeting in
+                    Button {
+                        model.selectedMeetingId = meeting.id
+                        model.section = .meetings
+                    } label: {
+                        HStack {
+                            Text(meeting.title).lineLimit(1)
+                            Spacer()
+                            Text((meeting.actualStartTime ?? meeting.createdAt).formatted(date: .abbreviated, time: .shortened))
+                                .foregroundStyle(.quiet)
+                            Image(systemName: "chevron.right").font(.callout).foregroundStyle(.quiet)
+                        }
+                        .contentShape(.rect)
                     }
-                    .frame(minHeight: 42)
-                    .contentShape(.rect)
+                    .buttonStyle(.plain)
                 }
-                .buttonStyle(.plain)
             }
         }
     }
@@ -180,34 +162,14 @@ private struct ReadyView: View {
         if !calendar.hasCalendarAccess {
             Button("Show meetings from your calendar") { calendar.requestAccess { _ in } }.buttonStyle(.link)
         } else if !calendar.upcomingEvents.isEmpty {
-            list("Next in your calendar", Array(calendar.upcomingEvents.prefix(4))) { event in
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(event.title).lineLimit(1)
-                        Text(event.formattedTimeRange).font(.callout).foregroundStyle(.quiet)
+            RowGroup("Next in your calendar") {
+                ForEach(calendar.upcomingEvents.prefix(4)) { event in
+                    DetailRow(title: event.title, detail: event.formattedTimeRange) {
+                        Button("Start") { model.startMeeting(title: event.title, agenda: event.notes ?? "") }
+                            .accessibilityLabel("Start \(event.title)")
                     }
-                    Spacer()
-                    Button("Start") { model.startMeeting(title: event.title, agenda: event.notes ?? "") }
-                        .accessibilityLabel("Start \(event.title)")
-                }
-                .frame(minHeight: 50)
-            }
-        }
-    }
-
-    private func list<Item: Identifiable>(
-        _ title: String, _ items: [Item], @ViewBuilder row: @escaping (Item) -> some View
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(.headline)
-            VStack(spacing: 0) {
-                ForEach(items) { item in
-                    if item.id != items.first?.id { Divider() }
-                    row(item)
                 }
             }
-            .padding(.horizontal, 14)
-            .card()
         }
     }
 }

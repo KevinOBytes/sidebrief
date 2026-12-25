@@ -8,73 +8,71 @@ struct MemoryView: View {
     @State private var editedFact: MemoryFact?
 
     var body: some View {
-        Form {
-            Section {
-                ForEach(memory.connections) { connection in
-                    ConnectionRow(connection: connection) { editedConnection = connection }
-                }
-                ForEach(memory.suggestions()) { found in
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(found.name)
-                            Text("Found at \((found.location as NSString).abbreviatingWithTildeInPath)").font(.callout).foregroundStyle(.quiet)
-                        }
-                        Spacer()
-                        Button("Connect") {
-                            var connection = found
-                            connection.spaceIds = [model.activeSpace.id]
-                            editedConnection = connection
-                        }
-                        .accessibilityLabel("Connect \(found.name)")
-                    }
-                }
-                LabeledContent("Another source") {
-                    Menu("Add") {
-                        ForEach(MemorySourceKind.connectable, id: \.self) { kind in
-                            Button(kind.displayName) { editedConnection = .new(kind, spaceId: model.activeSpace.id) }
-                        }
-                    }
-                    .fixedSize()
-                    .accessibilityLabel("Add a source")
-                }
-            } header: {
-                Text("Sources")
-            } footer: {
-                Text("Sources are searched on this Mac. Only short passages that match what is being discussed are sent to your AI model, with likely passwords and keys removed.")
-                    .foregroundStyle(.quiet)
-            }
-
-            Section {
-                ForEach(model.facts) { fact in
-                    HStack {
-                        if fact.isPinned { Image(systemName: "pin.fill").foregroundStyle(.quiet).accessibilityLabel("Always used") }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(fact.key)
-                            Text(fact.value).foregroundStyle(.quiet)
-                        }
-                        Spacer()
-                        Button("Edit") { editedFact = fact }.accessibilityLabel("Edit \(fact.key)")
-                    }
-                    .contextMenu { Button("Delete", role: .destructive) { model.deleteFact(fact) } }
-                }
-                Button("Add a fact") { editedFact = MemoryFact(spaceId: model.activeSpace.id, key: "", value: "", source: "manual") }
-            } header: {
-                Text("Facts in \(model.activeSpace.name)")
-            }
+        Page(
+            title: "Memory",
+            about: "Your own notes and past AI sessions help Sidebrief answer. Sources are searched on this Mac. Only short passages that match what is being discussed are sent to your AI model, with likely passwords and keys removed."
+        ) {
+            sources
+            facts
         }
-        .formStyle(.grouped)
-        .scrollContentBackground(.hidden)
         .navigationTitle("Memory")
-        .toolbar {
-            if memory.isLoading {
-                ProgressView().controlSize(.small)
-            } else {
-                Button("Read again", systemImage: "arrow.clockwise") { memory.reload() }
-                    .help("Read all sources again. This also happens when a meeting starts.")
-            }
-        }
         .sheet(item: $editedConnection) { ConnectionEditor(connection: $0) }
         .sheet(item: $editedFact) { FactEditor(fact: $0) }
+    }
+
+    private var sources: some View {
+        let found = memory.suggestions()
+        return RowGroup("Sources") {
+            ForEach(memory.connections) { connection in
+                ConnectionRow(connection: connection) { editedConnection = connection }
+            }
+            ForEach(found) { source in
+                DetailRow(title: source.name, detail: "Found at \((source.location as NSString).abbreviatingWithTildeInPath)") {
+                    Button("Connect") {
+                        var connection = source
+                        connection.spaceIds = [model.activeSpace.id]
+                        editedConnection = connection
+                    }
+                    .accessibilityLabel("Connect \(source.name)")
+                }
+            }
+            if memory.connections.isEmpty, found.isEmpty {
+                Text("No sources yet. Add notes, Claude sessions, a ChatGPT export or a Honcho server.").foregroundStyle(.quiet)
+            }
+        } accessory: {
+            if memory.isLoading {
+                ProgressView().controlSize(.small).accessibilityLabel("Reading the sources")
+            } else if !memory.connections.isEmpty {
+                Button("Read again") { memory.reload() }
+                    .help("Read all sources again. This also happens when a meeting starts.")
+            }
+            Menu("Add") {
+                ForEach(MemorySourceKind.connectable, id: \.self) { kind in
+                    Button(kind.displayName) { editedConnection = .new(kind, spaceId: model.activeSpace.id) }
+                }
+            }
+            .fixedSize()
+            .accessibilityLabel("Add a source")
+        }
+    }
+
+    private var facts: some View {
+        RowGroup(model.spaces.count > 1 ? "Facts in \(model.activeSpace.name)" : "Facts") {
+            ForEach(model.facts) { fact in
+                DetailRow(title: fact.key, detail: fact.value) {
+                    if fact.isPinned { Image(systemName: "pin.fill").foregroundStyle(.quiet).accessibilityLabel("Always used").help("Used in every suggestion") }
+                    Button("Edit") { editedFact = fact }.accessibilityLabel("Edit \(fact.key)")
+                }
+                .contextMenu { Button("Delete", role: .destructive) { model.deleteFact(fact) } }
+            }
+            if model.facts.isEmpty {
+                Text("Nothing yet. Add what the assistant should always know, such as a product name or a launch date.")
+                    .foregroundStyle(.quiet)
+            }
+        } accessory: {
+            Button("Add") { editedFact = MemoryFact(spaceId: model.activeSpace.id, key: "", value: "", source: "manual") }
+                .accessibilityLabel("Add a fact")
+        }
     }
 }
 
@@ -85,12 +83,7 @@ private struct ConnectionRow: View {
     let onEdit: () -> Void
 
     var body: some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(connection.name)
-                Text(status).font(.callout).foregroundStyle(hasProblem ? AnyShapeStyle(.caution) : AnyShapeStyle(.quiet))
-            }
-            Spacer()
+        DetailRow(title: connection.name, detail: status, isProblem: hasProblem) {
             Button("Edit", action: onEdit).accessibilityLabel("Edit \(connection.name)")
         }
         .help((connection.location as NSString).abbreviatingWithTildeInPath)
@@ -152,7 +145,7 @@ private struct ConnectionEditor: View {
                         }
                     }
                 } footer: {
-                    Text(help).font(.callout).foregroundStyle(.quiet)
+                    Text(help).font(.callout).footnote()
                 }
                 Section("Spaces that may use it") {
                     ForEach(model.spaces) { space in

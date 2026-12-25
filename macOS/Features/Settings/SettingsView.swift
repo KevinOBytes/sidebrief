@@ -37,7 +37,7 @@ private struct GeneralSettings: View {
                 if let importResult { Text(importResult).foregroundStyle(.quiet) }
                 if let problem = credentials.errorMessage { Text(problem).foregroundStyle(.caution) }
             } footer: {
-                Text("Keys are kept in the Keychain. Importing never replaces a key you already have.").foregroundStyle(.quiet)
+                Text("Keys are kept in the Keychain. Importing never replaces a key you already have.").footnote()
             }
         }
         .formStyle(.grouped)
@@ -75,7 +75,7 @@ struct TranscriptionSettings: View {
                 case .whisper: SecureField("OpenAI API key", text: $openAIKey, prompt: Text("Paste your key"))
                 }
             } footer: {
-                Text(about).foregroundStyle(.quiet)
+                Text(about).footnote()
             }
             Section {
                 Picker("Spoken language", selection: $language) {
@@ -84,7 +84,7 @@ struct TranscriptionSettings: View {
                     ForEach(LanguageChoice.all) { Text($0.name).tag($0.id) }
                 }
             } footer: {
-                Text("Changes apply to the next meeting.").foregroundStyle(.quiet)
+                Text("Changes apply to the next meeting.").footnote()
             }
         }
         .formStyle(.grouped)
@@ -119,8 +119,7 @@ struct AssistantSettings: View {
                     KeyField(title: "Key, if it needs one", account: .customLLM)
                 }
             } footer: {
-                Text("The transcript and matching memory passages are sent to this service. OpenRouter gives you ChatGPT, Claude and Gemini with one key.")
-                    .foregroundStyle(.quiet)
+                Text("The transcript and matching memory passages are sent to this service. OpenRouter gives you ChatGPT, Claude and Gemini with one key.").footnote()
             }
             Section("Models") {
                 ModelPicker(title: "During meetings", key: SettingsKey.liveModel(provider), provider: provider)
@@ -247,8 +246,7 @@ struct AudioSettings: View {
             } header: {
                 Text("Test")
             } footer: {
-                Text("Speak, or play something, and the bar should move. Recordings use the microphone chosen in System Settings, Sound.")
-                    .foregroundStyle(.quiet)
+                Text("Speak, or play something, and the bar should move. Recordings use the microphone chosen in System Settings, Sound.").footnote()
             }
         }
         .formStyle(.grouped)
@@ -291,7 +289,12 @@ struct PermissionRows: View {
         _ title: String, _ reason: String, _ isAllowed: Bool, _ settings: PrivacySettings,
         canAsk: Bool, ask: @escaping () -> Void
     ) -> some View {
-        LabeledContent {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                Text(reason).font(.callout).foregroundStyle(.quiet).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
             if isAllowed {
                 Label("Allowed", systemImage: "checkmark.circle.fill").foregroundStyle(.good)
             } else if canAsk {
@@ -300,9 +303,6 @@ struct PermissionRows: View {
                 // macOS asks only once. After that, only System Settings can change the answer.
                 Button("Open System Settings") { settings.open() }
             }
-        } label: {
-            Text(title)
-            Text(reason).foregroundStyle(.quiet)
         }
     }
 }
@@ -337,8 +337,7 @@ private struct ServerSettings: View {
                 }
                 KeyField(title: "Access token", account: .server)
             } footer: {
-                Text("Optional. When you run your own Sidebrief server, transcripts, summaries and saved facts are copied to it, and that server can read them. Recordings always stay on this Mac. Without an address nothing leaves this Mac except what the transcription and AI services need.")
-                    .foregroundStyle(.quiet)
+                Text("Optional. When you run your own Sidebrief server, transcripts, summaries and saved facts are copied to it, and that server can read them. Recordings always stay on this Mac. Without an address nothing leaves this Mac except what the transcription and AI services need.").footnote()
             }
             if AppSettings.backendURL() != nil {
                 Section("Copy") {

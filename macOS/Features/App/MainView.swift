@@ -56,7 +56,8 @@ public struct MainView: View {
                     .buttonStyle(.plain)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 18)
+            .padding(.leading, 20)
+            .padding(.trailing, 14)
             .padding(.vertical, 14)
         }
     }
