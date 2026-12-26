@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Testing
 @testable import SidebriefCore
@@ -125,6 +126,22 @@ struct LiveMeetingTests {
         audio.input.yield(.problem(.systemAudio, nil))
         #expect(await eventually { live.problems[.systemAudio] == nil })
         await live.stop()
+    }
+
+    @Test("Sound levels and the clock don't redraw the meeting")
+    func metersAreApart() async {
+        let audio = FakeAudio()
+        let live = LiveMeeting(audio: audio, store: store)
+        await live.start(setup(LateTranscriber()))
+        #expect(await eventually { live.elapsed >= 1 })
+        var redraws = 0
+        let watch = live.objectWillChange.sink { redraws += 1 }
+        for step in 1...20 { audio.input.yield(.level(.microphone, AudioLevelMeter(linearLevel: Float(step) / 20))) }
+        #expect(await eventually { live.meters.levels[.microphone]?.linearLevel == 1 && live.elapsed >= 2 })
+        #expect(redraws == 0)
+        watch.cancel()
+        await live.stop()
+        #expect(live.meters.levels.isEmpty)
     }
 
     @Test("Without an API key the meeting is still written down, and the reason is shown")
@@ -318,6 +335,10 @@ struct SettingsTests {
         #expect(settings.transcription == .appleSpeech)
         #expect(settings.liveModel == ModelCatalog.defaultModel(for: .openrouter))
         #expect(settings.translationLanguage == nil)
+        #expect(settings.automaticModel == settings.liveModel)
+        defaults.set("openai/gpt-6-luna", forKey: SettingsKey.automaticModel(.openrouter))
+        #expect(AppSettings(defaults: defaults).automaticModel == "openai/gpt-6-luna")
+        #expect(AppSettings(defaults: defaults).liveModel == ModelCatalog.defaultModel(for: .openrouter))
         defaults.set(true, forKey: SettingsKey.isTranslating)
         #expect(AppSettings(defaults: defaults).translationLanguage == "en")
     }

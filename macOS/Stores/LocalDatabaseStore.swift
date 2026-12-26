@@ -21,6 +21,10 @@ public final class LocalDatabaseStore: @unchecked Sendable {
         }
 
         if sqlite3_open(fileURL.path, &db) == SQLITE_OK {
+            // Saving happens on the main thread during a meeting. With a write-ahead log a save doesn't wait for the disk.
+            // A crash of the app loses nothing. A power cut can lose the last few saves, but can't damage the file.
+            sqlite3_exec(db, "PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;", nil, nil, nil)
+            sqlite3_busy_timeout(db, 2_000)
             createTables()
         }
     }
@@ -180,6 +184,13 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             // Earlier versions kept a full copy of each item here.
             sqlite3_exec(db, "UPDATE sync_outbox SET payload_json = '' WHERE payload_json <> '';", nil, nil, nil)
             sqlite3_exec(db, "DELETE FROM local_speaker_profiles WHERE rowid NOT IN (SELECT min(rowid) FROM local_speaker_profiles GROUP BY space_id, name);", nil, nil, nil)
+            // Without these, opening, saving or searching one meeting reads the rows of every meeting.
+            sqlite3_exec(db, """
+            CREATE INDEX IF NOT EXISTS segments_by_meeting ON local_transcript_segments (meeting_id, start_offset_ms);
+            CREATE INDEX IF NOT EXISTS summaries_by_meeting ON local_summaries (meeting_id);
+            CREATE INDEX IF NOT EXISTS chunks_by_meeting ON local_audio_chunks (meeting_id, sequence_number);
+            CREATE INDEX IF NOT EXISTS outbox_by_item ON sync_outbox (entity_id);
+            """, nil, nil, nil)
         }
     }
 

@@ -63,13 +63,36 @@ public struct MemorySearchResult: Sendable {
 /// Searches every memory source that the meeting's space may use.
 public actor MemoryLibrary {
     private var connections: [MemoryConnection] = []
-    private var indexes: [String: PassageIndex] = [:]
+    /// Kept by source and not by connection, so that a connection moved to another place never searches the old one.
+    private var loaded: [Source: LoadedSource] = [:]
+    private var isLoading = false
     private var honchoToken: String?
     private var generation = 0
 
+    private struct Source: Hashable {
+        let kind: MemorySourceKind
+        let location: String
+
+        init(_ connection: MemoryConnection) {
+            kind = connection.kind
+            location = connection.location
+        }
+    }
+
+    struct LoadedFile: Sendable {
+        let modified: Date?
+        let size: Int?
+        let passages: [MemoryPassage]
+    }
+
+    struct LoadedSource: Sendable {
+        let files: [URL: LoadedFile]
+        let index: PassageIndex
+    }
+
     public init() {}
 
-    /// Loads the local sources again. Call it when connections change and before a meeting starts.
+    /// Loads what changed in the local sources. Call it when connections change and when a meeting starts.
     @discardableResult
     public func refresh(
         _ connections: [MemoryConnection],
@@ -80,8 +103,10 @@ public actor MemoryLibrary {
         // Connections and their spaces apply at once, so a removed source stops being searched now.
         self.connections = connections
         self.honchoToken = honchoToken
-        let ids = Set(connections.map(\.id))
-        indexes = indexes.filter { ids.contains($0.key) }
+        let sources = Set(connections.map(Source.init))
+        loaded = loaded.filter { sources.contains($0.key) }
+        isLoading = true
+        defer { if current == generation { isLoading = false } }
 
         var statuses: [String: MemoryConnectionStatus] = [:]
         for connection in connections {
@@ -90,13 +115,13 @@ public actor MemoryLibrary {
                 continue
             }
             do {
-                let index = try await Self.buildIndex(source)
+                let result = try await Self.load(source, reusing: loaded[Source(connection)])
                 guard current == generation else { return statuses }
-                indexes[connection.id] = index
-                statuses[connection.id] = .ready(passages: index.count)
+                loaded[Source(connection)] = result
+                statuses[connection.id] = .ready(passages: result.index.count)
             } catch {
                 guard current == generation else { return statuses }
-                indexes[connection.id] = nil
+                loaded[Source(connection)] = nil
                 statuses[connection.id] = .failed(error.localizedDescription)
             }
         }
@@ -110,10 +135,10 @@ public actor MemoryLibrary {
         var failures: [String: String] = [:]
 
         for (position, connection) in allowed.enumerated() where connection.kind != .honcho {
-            if let index = indexes[connection.id] {
+            if let index = loaded[Source(connection)]?.index {
                 ranked[position] = index.search(query, limit: limit)
             } else {
-                failures[connection.id] = "This source hasn't loaded."
+                failures[connection.id] = isLoading ? "Still being read." : "This source hasn't loaded."
             }
         }
 
@@ -161,8 +186,31 @@ public actor MemoryLibrary {
     }
 
     /// Runs away from the actor, so a search during a long load still answers.
-    private nonisolated static func buildIndex(_ source: any LocalMemorySource) async throws -> PassageIndex {
-        PassageIndex(try await source.loadPassages().map(cleaned))
+    /// Files that didn't change since the last time aren't read again.
+    nonisolated static func load(
+        _ source: any LocalMemorySource, reusing previous: LoadedSource?
+    ) async throws -> LoadedSource {
+        var files: [URL: LoadedFile] = [:]
+        var passages: [MemoryPassage] = []
+        var hasChanges = previous == nil
+        for file in try source.files() {
+            try Task.checkCancellation()
+            // Noted before reading, so that a change made meanwhile is picked up next time.
+            let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
+            if let known = previous?.files[file], values != nil,
+               known.modified == values?.contentModificationDate, known.size == values?.fileSize {
+                files[file] = known
+            } else {
+                hasChanges = true
+                files[file] = LoadedFile(
+                    modified: values?.contentModificationDate, size: values?.fileSize,
+                    passages: try source.passages(in: file).map(cleaned)
+                )
+            }
+            passages += files[file]?.passages ?? []
+        }
+        if let previous, !hasChanges, files.count == previous.files.count { return previous }
+        return LoadedSource(files: files, index: PassageIndex(passages))
     }
 
     private nonisolated static func cleaned(_ passage: MemoryPassage) -> MemoryPassage {

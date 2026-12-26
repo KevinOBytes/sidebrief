@@ -292,19 +292,22 @@ public enum VoiceprintEngine {
         vDSP_svesq(samples, 1, &e0, vDSP_Length(n))
         guard e0 > 1e-4 else { return nil }
 
-        for lag in minLag...maxLag {
-            let count = n - lag
-            var dot: Float = 0
-            vDSP_dotpr(samples, 1, Array(samples[lag..<n]), 1, &dot, vDSP_Length(count))
+        samples.withUnsafeBufferPointer { buffer in
+            guard let start = buffer.baseAddress else { return }
+            for lag in minLag...maxLag {
+                let count = vDSP_Length(n - lag)
+                var dot: Float = 0
+                vDSP_dotpr(start, 1, start + lag, 1, &dot, count)
 
-            var eLag: Float = 0
-            vDSP_svesq(Array(samples[lag..<n]), 1, &eLag, vDSP_Length(count))
+                var eLag: Float = 0
+                vDSP_svesq(start + lag, 1, &eLag, count)
 
-            if eLag > 1e-5 {
-                let normR = dot / sqrt(e0 * eLag)
-                if normR > maxR {
-                    maxR = normR
-                    bestLag = lag
+                if eLag > 1e-5 {
+                    let normR = dot / sqrt(e0 * eLag)
+                    if normR > maxR {
+                        maxR = normR
+                        bestLag = lag
+                    }
                 }
             }
         }
@@ -317,8 +320,8 @@ public enum VoiceprintEngine {
     }
 
     private static let windowSize = 1_024
-    private static let cosines = (0..<windowSize).map { cos(2 * Float.pi * Float($0) / Float(windowSize)) }
-    private static let sines = (0..<windowSize).map { sin(2 * Float.pi * Float($0) / Float(windowSize)) }
+    /// Read-only after it is made, so every thread can share it.
+    nonisolated(unsafe) private static let transform = vDSP_DFT_zop_CreateSetup(nil, vDSP_Length(windowSize), .FORWARD)!
 
     /// Starts of up to eight windows with speech, spread over the whole clip. One window at the start
     /// often holds only silence or a breath, which made two clips of the same voice look different.
@@ -337,16 +340,13 @@ public enum VoiceprintEngine {
     }
 
     /// The strength of each frequency in one window, for bins 1 to 511.
-    private static func magnitudes(_ window: [Float]) -> [Double] {
-        (1..<(windowSize / 2)).map { bin in
-            var real: Float = 0
-            var imag: Float = 0
-            for i in 0..<windowSize {
-                let angle = (bin * i) % windowSize
-                real += window[i] * cosines[angle]
-                imag -= window[i] * sines[angle]
-            }
-            return Double(sqrt(real * real + imag * imag))
+    static func magnitudes(_ window: [Float]) -> [Double] {
+        let silent = [Float](repeating: 0, count: windowSize)
+        var real = silent
+        var imaginary = silent
+        vDSP_DFT_Execute(transform, window, silent, &real, &imaginary)
+        return (1..<(windowSize / 2)).map { bin in
+            Double((real[bin] * real[bin] + imaginary[bin] * imaginary[bin]).squareRoot())
         }
     }
 

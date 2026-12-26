@@ -31,13 +31,11 @@ struct ChatGPTExportMemorySource: LocalMemorySource {
         let mapping: [String: Node]
     }
 
-    func loadPassages() async throws -> [MemoryPassage] {
-        try files().flatMap { file in
-            try Self.passages(in: Data(contentsOf: file, options: .mappedIfSafe), file: file)
-        }
+    func passages(in file: URL) throws -> [MemoryPassage] {
+        try Self.passages(in: Data(contentsOf: file, options: .mappedIfSafe), file: file)
     }
 
-    private func files() throws -> [URL] {
+    func files() throws -> [URL] {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory) else {
             throw MemorySourceError.notFound(location.path)

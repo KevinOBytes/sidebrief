@@ -29,15 +29,37 @@ enum MeetingPrompts {
         """
     }
 
-    static func suggestion(_ request: SuggestionRequest) -> String {
+    /// The older lines are in `stable`, in groups that stay the same from one request to the next.
+    static func suggestion(_ request: SuggestionRequest) -> LLMMessage {
         let task = switch request.reason {
         case .question: "Someone just asked a question. Help answer it."
         case .decision: "A decision is being made. Help confirm it, or raise what is missing."
         case .shortcut: "The user asked for help right now. Help with the latest point."
         case .cadence, .chat: "Help with the latest point."
         }
-        return "\(material(transcript: request.transcript, memory: request.memory))\n\n\(task)"
+        let finished = request.transcript.prefix { !$0.isProvisional }.count
+        let stableCount = finished / groupSize * groupSize
+        var groups = stride(from: 0, to: stableCount, by: groupSize).map { start in
+            lines(spokenBy: request.transcript[start..<(start + groupSize)]) + "\n"
+        }
+        if !groups.isEmpty { groups[0] = "<transcript>\n" + groups[0] }
+        let newest = lines(spokenBy: request.transcript[stableCount...])
+        return LLMMessage(
+            role: .user,
+            text: """
+            \(groups.isEmpty ? "<transcript>\n" : "")\(newest)
+            </transcript>
+
+            \(remembered(request.memory))
+
+            \(task)
+            """,
+            stable: groups
+        )
     }
+
+    /// Has to divide the coordinator's window step, or dropping old lines would change every group.
+    static let groupSize = 10
 
     // MARK: - Questions
 
@@ -89,19 +111,25 @@ enum MeetingPrompts {
     // MARK: - Material
 
     private static func material(transcript: [TranscriptSegment], memory: [MemoryPassage]) -> String {
-        let spoken = transcript.map { "\(clean($0.speakerLabel)): \(clean($0.text))" }.joined(separator: "\n")
-        let remembered = memory.enumerated().map { number, passage in
-            "[\(number + 1)] \(clean(passage.title))\n\(clean(passage.text))"
-        }.joined(separator: "\n\n")
+        let spoken = lines(spokenBy: transcript[...])
         return """
-        <memory>
-        \(remembered.isEmpty ? "(nothing relevant)" : remembered)
-        </memory>
+        \(remembered(memory))
 
         <transcript>
         \(spoken.isEmpty ? "(nothing said yet)" : spoken)
         </transcript>
         """
+    }
+
+    private static func lines(spokenBy segments: ArraySlice<TranscriptSegment>) -> String {
+        segments.map { "\(clean($0.speakerLabel)): \(clean($0.text))" }.joined(separator: "\n")
+    }
+
+    private static func remembered(_ memory: [MemoryPassage]) -> String {
+        let passages = memory.enumerated().map { number, passage in
+            "[\(number + 1)] \(clean(passage.title))\n\(clean(passage.text))"
+        }.joined(separator: "\n\n")
+        return "<memory>\n\(passages.isEmpty ? "(nothing relevant)" : passages)\n</memory>"
     }
 
     /// Removes likely credentials, and anything that could close a tag early.

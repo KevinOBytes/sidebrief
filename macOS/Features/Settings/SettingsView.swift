@@ -121,9 +121,17 @@ struct AssistantSettings: View {
             } footer: {
                 Text("The transcript and matching memory passages are sent to this service. OpenRouter gives you ChatGPT, Claude and Gemini with one key.").footnote()
             }
-            Section("Models") {
+            Section {
                 ModelPicker(title: "During meetings", key: SettingsKey.liveModel(provider), provider: provider)
+                ModelPicker(
+                    title: "Automatic suggestions", key: SettingsKey.automaticModel(provider), provider: provider,
+                    unset: "Same as during meetings"
+                )
                 ModelPicker(title: "For summaries", key: SettingsKey.summaryModel(provider), provider: provider)
+            } header: {
+                Text("Models")
+            } footer: {
+                Text("Automatic suggestions come while people talk and make up most of the cost. Questions, decisions and your own requests use the model for meetings.").footnote()
             }
             .id(provider)
             Picker("Suggest while people talk", selection: $interval) {
@@ -153,11 +161,13 @@ private struct KeyField: View {
 private struct ModelPicker: View {
     let title: String
     let provider: LLMProviderType
+    let unset: String
     @AppStorage private var model: String
     @State private var isTyping = false
 
-    init(title: String, key: String, provider: LLMProviderType) {
+    init(title: String, key: String, provider: LLMProviderType, unset: String = "Recommended") {
         self.title = title
+        self.unset = unset
         self.provider = provider
         _model = AppStorage(wrappedValue: "", key)
     }
@@ -180,7 +190,7 @@ private struct ModelPicker: View {
                 get: { model },
                 set: { choice in if choice == "other" { isTyping = true } else { model = choice } }
             )) {
-                Text("Recommended").tag("")
+                Text(unset).tag("")
                 ForEach(choices) { choice in
                     Text("\(choice.name), \(price(choice.inputPrice)) in and \(price(choice.outputPrice)) out").tag(choice.id)
                 }

@@ -5,17 +5,15 @@ import Foundation
 struct NotesMemorySource: LocalMemorySource {
     let location: URL
 
-    func loadPassages() async throws -> [MemoryPassage] {
-        try files().flatMap { file in
-            guard let text = try? String(contentsOf: file, encoding: .utf8) else {
-                throw MemorySourceError.unreadable(file.path)
-            }
-            let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-            return Self.passages(in: text, file: file, date: modified)
+    func passages(in file: URL) throws -> [MemoryPassage] {
+        guard let text = try? String(contentsOf: file, encoding: .utf8) else {
+            throw MemorySourceError.unreadable(file.path)
         }
+        let modified = try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        return Self.passages(in: text, file: file, date: modified)
     }
 
-    private func files() throws -> [URL] {
+    func files() throws -> [URL] {
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: location.path, isDirectory: &isDirectory) else {
             throw MemorySourceError.notFound(location.path)

@@ -505,6 +505,22 @@ struct RecordingClockTests {
         #expect(clock.startMs(ofAudioEndingAt: start + .seconds(45), lengthMs: 100) == 14_900)
     }
 
+    @Test("The fast frequency analysis agrees with the plain formula")
+    func frequencies() {
+        let window = (0..<1_024).map { Float(sin(Double($0) * 0.31) * 0.6 + cos(Double($0) * 1.7) * 0.2) }
+        let fast = VoiceprintEngine.magnitudes(window)
+        #expect(fast.count == 511)
+        for bin in stride(from: 1, through: 511, by: 17) {
+            var real = 0.0, imaginary = 0.0
+            for (index, sample) in window.enumerated() {
+                let angle = 2 * Double.pi * Double(bin * index) / 1_024
+                real += Double(sample) * cos(angle)
+                imaginary -= Double(sample) * sin(angle)
+            }
+            #expect(abs(fast[bin - 1] - (real * real + imaginary * imaginary).squareRoot()) < 0.01)
+        }
+    }
+
     @Test("Silence before someone speaks doesn't change their voice")
     func leadingSilence() throws {
         let rate = 16_000.0

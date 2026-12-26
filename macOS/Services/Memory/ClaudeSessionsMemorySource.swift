@@ -50,17 +50,17 @@ struct ClaudeSessionsMemorySource: LocalMemorySource {
         let uuid: String?
     }
 
-    func loadPassages() async throws -> [MemoryPassage] {
+    func files() throws -> [URL] {
         guard FileManager.default.fileExists(atPath: location.path) else {
             throw MemorySourceError.notFound(location.path)
         }
-        var passages: [MemoryPassage] = []
-        for file in try newestSessions() {
-            try Task.checkCancellation()
-            guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { continue }
-            passages += Self.passages(in: data, file: file)
-        }
-        return passages
+        return try newestSessions()
+    }
+
+    /// Claude Code can delete a session at any time, so one that is gone is skipped.
+    func passages(in file: URL) throws -> [MemoryPassage] {
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe) else { return [] }
+        return Self.passages(in: data, file: file)
     }
 
     private func newestSessions() throws -> [URL] {

@@ -66,6 +66,8 @@ struct LLMMessage: Sendable, Equatable {
 
     let role: Role
     let text: String
+    /// Text before `text` that the next request in the series repeats word for word.
+    var stable: [String] = []
 }
 
 /// A JSON schema that the answer has to match, kept as text so that it can be a constant.
@@ -96,11 +98,12 @@ struct LLMClient: Sendable {
         messages: [LLMMessage],
         schema: LLMSchema? = nil,
         maxTokens: Int,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        series: String? = nil
     ) async throws -> LLMReply {
         let request = try makeRequest(
             model: model, system: system, messages: messages,
-            schema: schema, maxTokens: maxTokens, timeout: timeout
+            schema: schema, maxTokens: maxTokens, timeout: timeout, series: series
         )
 
         let data: Data
@@ -124,13 +127,16 @@ struct LLMClient: Sendable {
 
     // MARK: - Request
 
+    /// - Parameter series: Names requests that begin alike, such as one meeting's suggestions. Claude reads the repeated
+    ///   part at a small share of the price when it is marked. Other services notice repeats by themselves.
     func makeRequest(
         model: String,
         system: String,
         messages: [LLMMessage],
         schema: LLMSchema?,
         maxTokens: Int,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        series: String? = nil
     ) throws -> URLRequest {
         if let blockedBySpace { throw LLMError.notAllowed(provider, space: blockedBySpace) }
         guard !model.isEmpty else { throw LLMError.missingModel }
@@ -140,37 +146,66 @@ struct LLMClient: Sendable {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
-        let schemaObject = try schema.map { try JSONSerialization.jsonObject(with: Data($0.json.utf8)) }
-        let conversation = messages.map { ["role": $0.role.rawValue, "content": $0.text] }
+        let isClaude = provider == .anthropic || (provider == .openrouter && model.hasPrefix("anthropic/"))
+        let marksRepeats = isClaude && series != nil
+        let conversation = messages.map { message -> [String: Any] in
+            guard marksRepeats, !message.stable.isEmpty else {
+                return ["role": message.role.rawValue, "content": message.stable.joined() + message.text]
+            }
+            var parts = message.stable.map(Self.part)
+            parts[parts.count - 1] = Self.repeated(message.stable[parts.count - 1])
+            return ["role": message.role.rawValue, "content": parts + [Self.part(message.text)]]
+        }
+        let instructions: Any = marksRepeats ? [Self.repeated(system)] : system
         // No temperature: current Claude and GPT models refuse the request when it is set.
         var body: [String: Any] = ["model": model]
 
         if provider == .anthropic {
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
             request.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-            body["system"] = system
+            body["system"] = instructions
             body["messages"] = conversation
             body["max_tokens"] = maxTokens
             var output: [String: Any] = ["effort": "low"]
-            if let schemaObject { output["format"] = ["type": "json_schema", "schema": schemaObject] }
+            if schema != nil { output["format"] = ["type": "json_schema", "schema": Self.schemaPlace] }
             body["output_config"] = output
         } else {
             if !apiKey.isEmpty { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
-            body["messages"] = [["role": "system", "content": system]] + conversation
+            body["messages"] = [["role": "system", "content": instructions] as [String: Any]] + conversation
             body[provider == .openai ? "max_completion_tokens" : "max_tokens"] = maxTokens
-            if let schema, let schemaObject {
+            if let schema {
                 body["response_format"] = [
                     "type": "json_schema",
-                    "json_schema": ["name": schema.name, "strict": true, "schema": schemaObject]
+                    "json_schema": ["name": schema.name, "strict": true, "schema": Self.schemaPlace]
                 ] as [String: Any]
             }
             if provider == .openrouter {
                 request.setValue("Sidebrief", forHTTPHeaderField: "X-Title")
                 body["reasoning"] = ["effort": "low"]
+                // Keeps the series at one provider, because each has its own memory of what it read.
+                if let series { body["session_id"] = series }
             }
         }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // The same input has to give the same bytes, or the service can't recognize a repeat. The schema goes in as it is
+        // written, because models answer in its order. Quotes inside a text are escaped, so only the real place matches.
+        var json = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys, .withoutEscapingSlashes])
+        if let schema {
+            json = Data(
+                String(decoding: json, as: UTF8.self)
+                    .replacingOccurrences(of: "\"\(Self.schemaPlace)\"", with: schema.json).utf8
+            )
+        }
+        request.httpBody = json
         return request
+    }
+
+    private static let schemaPlace = "<schema goes here>"
+
+    private static func part(_ text: String) -> [String: Any] { ["type": "text", "text": text] }
+
+    /// Everything up to the end of this part is what a later request repeats.
+    private static func repeated(_ text: String) -> [String: Any] {
+        part(text).merging(["cache_control": ["type": "ephemeral"]]) { $1 }
     }
 
     private func endpoint() throws -> URL {
@@ -218,10 +253,16 @@ struct LLMClient: Sendable {
         guard let text, !text.isEmpty else { throw LLMError.unreadableAnswer }
 
         let usage = json["usage"] as? [String: Any] ?? [:]
-        let prompt = usage["prompt_tokens"] as? Int ?? usage["input_tokens"] as? Int ?? 0
+        // Anthropic counts the repeated part apart from the rest. OpenRouter and OpenAI include it.
+        let repeated = usage["cache_read_input_tokens"] as? Int ?? 0
+        let remembered = usage["cache_creation_input_tokens"] as? Int ?? 0
+        let prompt = usage["prompt_tokens"] as? Int ?? (usage["input_tokens"] as? Int ?? 0) + repeated + remembered
         let completion = usage["completion_tokens"] as? Int ?? usage["output_tokens"] as? Int ?? 0
         let cost = usage["cost"] as? Double
-            ?? ModelCatalog.cost(model: model, promptTokens: prompt, completionTokens: completion)
+            ?? ModelCatalog.cost(
+                model: model, promptTokens: prompt, completionTokens: completion,
+                repeatedTokens: repeated, rememberedTokens: remembered
+            )
         return LLMReply(
             text: text,
             usage: LLMUsage(promptTokens: prompt, completionTokens: completion, costUSD: cost)

@@ -39,6 +39,13 @@ with only one of the two sources working.
 
 Keys are kept in the Keychain. You can import them from a `.env` file in Settings.
 
+## What it costs
+
+Apple's transcription is free. ElevenLabs costs about $0.44 for an hour of meeting. Most of the rest is the automatic
+suggestions, because a new one is asked for about every ten seconds while people talk. You can choose a cheaper model for
+those alone in Settings, Assistant, or ask for them less often. Click the amount at the top of a meeting to see what it has
+cost and what an hour costs at that rate.
+
 ## Spaces
 
 A space is a kind of meeting, such as work or private. Each one has its own instructions, vocabulary, people, facts, memory
@@ -66,6 +73,9 @@ swift test                   # run the tests; they use temporary data, never you
 ./scripts/package_app.sh --install   # also replace the copy in /Applications
 ./scripts/build_dmg.sh       # create the installer
 ```
+
+To measure the slow paths with made-up data, run
+`SIDEBRIEF_BENCHMARK=1 swift test -c release -Xswiftc -enable-testing --filter Benchmarks` and look for the lines that start with `BENCH`.
 
 Use the packaged app to record. macOS gives permissions to an app, not to a program started from Terminal.
 

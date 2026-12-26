@@ -34,6 +34,7 @@ public enum SettingsKey {
     public static let hasCompletedOnboarding = "has_completed_setup_1_1"
 
     public static func liveModel(_ provider: LLMProviderType) -> String { "live_model_\(provider.rawValue)" }
+    public static func automaticModel(_ provider: LLMProviderType) -> String { "automatic_model_\(provider.rawValue)" }
     public static func summaryModel(_ provider: LLMProviderType) -> String { "summary_model_\(provider.rawValue)" }
 }
 
@@ -46,6 +47,8 @@ public struct AppSettings: Sendable, Equatable {
     public var assistantProvider: LLMProviderType
     public var customEndpoint: String
     public var liveModel: String
+    /// For suggestions that come by themselves. The live model unless the user chose another.
+    public var automaticModel: String
     public var summaryModel: String
     public var suggestionInterval: TimeInterval
     /// Nil means live translation is off.
@@ -67,6 +70,8 @@ public struct AppSettings: Sendable, Equatable {
         customEndpoint = text(SettingsKey.customEndpoint)
         let live = text(SettingsKey.liveModel(provider))
         liveModel = live.isEmpty ? ModelCatalog.defaultModel(for: provider) : live
+        let automatic = text(SettingsKey.automaticModel(provider))
+        automaticModel = automatic.isEmpty ? liveModel : automatic
         let summary = text(SettingsKey.summaryModel(provider))
         summaryModel = summary.isEmpty ? liveModel : summary
 

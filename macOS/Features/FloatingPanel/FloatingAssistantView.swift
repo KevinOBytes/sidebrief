@@ -61,15 +61,25 @@ struct FloatingAssistantView: View {
 
     @ViewBuilder
     private var status: some View {
-        let time = MeetingFormat.duration(live.elapsed)
         switch live.phase {
         case .recording:
-            Label("Recording \(time)", systemImage: "circle.fill").foregroundStyle(.recording).monospacedDigit()
+            TimedLabel(meters: live.meters, title: "Recording", icon: "circle.fill").foregroundStyle(.recording)
         case .paused:
-            Label("Paused \(time)", systemImage: "pause.fill").foregroundStyle(.quiet).monospacedDigit()
+            TimedLabel(meters: live.meters, title: "Paused", icon: "pause.fill").foregroundStyle(.quiet)
         case .starting: Text("Starting").foregroundStyle(.quiet)
         case .finishing: Text("Finishing").foregroundStyle(.quiet)
         case .idle: Text("No meeting").foregroundStyle(.quiet)
         }
+    }
+}
+
+/// Observes only the meters, so that the suggestions aren't drawn again every second.
+private struct TimedLabel: View {
+    @ObservedObject var meters: LiveMeters
+    let title: String
+    let icon: String
+
+    var body: some View {
+        Label("\(title) \(MeetingFormat.duration(meters.elapsed))", systemImage: icon).monospacedDigit()
     }
 }

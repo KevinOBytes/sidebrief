@@ -39,7 +39,12 @@ public final class AssistanceCoordinator {
     private var quietUntil = Date.distantPast
     private var failures = 0
 
+    /// How much of the conversation a request holds. The oldest lines go in steps, so that most requests begin
+    /// exactly like the one before, and the service can charge its lower price for the part it has already read.
     static let transcriptWindow = 40
+    static let windowStep = 20
+    /// The end of what the last request held, to notice when nothing was added since.
+    private var lastWords = ""
     /// Fast back-and-forth questions would otherwise cancel each other before any answer arrives.
     private static let shortestGap: TimeInterval = 3
 
@@ -68,7 +73,8 @@ public final class AssistanceCoordinator {
 
     public func handleCommittedSegment(_ segment: TranscriptSegment) {
         provisional[segment.trackId] = nil
-        transcript = Array((transcript + [segment]).suffix(Self.transcriptWindow))
+        transcript.append(segment)
+        if transcript.count > Self.transcriptWindow + Self.windowStep { transcript.removeFirst(Self.windowStep) }
         revision += 1
 
         if Self.detectQuestion(in: segment.text) {
@@ -84,6 +90,11 @@ public final class AssistanceCoordinator {
     /// Call about once a second. Suggests again when enough has been said and enough time has passed.
     public func checkPeriodicCadence() {
         guard hasNewSpeech, now().timeIntervalSince(lastRun) >= evaluationCadenceSeconds else { return }
+        // A finished line often only adds punctuation to the unfinished one that was already sent.
+        guard Self.lastWords(in: spoken) != lastWords else {
+            hasNewSpeech = false
+            return
+        }
         startAutomatically(.cadence)
     }
 
@@ -117,13 +128,14 @@ public final class AssistanceCoordinator {
     }
 
     private func start(_ reason: TriggerReason) {
-        let spoken = transcript + provisional.values.filter { !$0.text.isEmpty }.sorted { $0.startOffsetMs < $1.startOffsetMs }
+        let spoken = spoken
         generation += 1
         let current = generation
         task?.cancel()
         runningReason = reason
         lastRun = now()
         hasNewSpeech = false
+        lastWords = Self.lastWords(in: spoken)
         delegate?.assistance(self, isWorking: true)
 
         let assistant = assistant
@@ -167,6 +179,8 @@ public final class AssistanceCoordinator {
         guard generation == self.generation else { return }
         finishRun()
         failures += 1
+        // These words never got an answer, so they may be sent again.
+        lastWords = ""
         if (error as? LLMError)?.needsUser == true {
             quietUntil = .distantFuture
         } else {
@@ -202,6 +216,16 @@ public final class AssistanceCoordinator {
     }
 
     // MARK: - What was said
+
+    /// The finished lines, then the unfinished ones.
+    private var spoken: [TranscriptSegment] {
+        transcript + provisional.values.filter { !$0.text.isEmpty }.sorted { $0.startOffsetMs < $1.startOffsetMs }
+    }
+
+    nonisolated static func lastWords(in segments: [TranscriptSegment]) -> String {
+        segments.suffix(8).flatMap { $0.text.lowercased().split { !$0.isLetter && !$0.isNumber } }
+            .suffix(40).joined(separator: " ")
+    }
 
     nonisolated public static func detectQuestion(in text: String) -> Bool {
         let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()

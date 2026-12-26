@@ -38,7 +38,10 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
 
         // Utterance accumulation for speaker diarization
         var utterancePCMData: Data = Data()
-        let maxUtteranceBytes: Int = Int(AudioCaptureService.sampleRate) * MemoryLayout<Int16>.size * 10 // 10 seconds max
+        /// The guess for the unfinished line, and how much audio it was based on.
+        var provisionalSpeaker: (name: String, bytes: Int)?
+        let bytesPerSecond: Int = Int(AudioCaptureService.sampleRate) * MemoryLayout<Int16>.size
+        var maxUtteranceBytes: Int { bytesPerSecond * 10 }
 
         var silenceTimer: Task<Void, Never>?
 
@@ -339,6 +342,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
         }
 
         session.utterancePCMData = Data()
+        session.provisionalSpeaker = nil
         session.currentRequest?.endAudio()
         session.currentTask?.finish()
 
@@ -368,7 +372,12 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                 if session.isMic {
                     speaker = "You"
                 } else {
-                    if session.utterancePCMData.count >= 3200 {
+                    // Partial results arrive several times a second. The voice is compared again only
+                    // after another second of audio, and always for the finished line.
+                    if !result.isFinal, let guess = session.provisionalSpeaker,
+                       session.utterancePCMData.count - guess.bytes < session.bytesPerSecond {
+                        speaker = guess.name
+                    } else if session.utterancePCMData.count >= 3200 {
                         speaker = SpeakerDiarizationService.shared.attributeSpeaker(
                             meetingId: session.meetingId,
                             isMic: false,
@@ -376,6 +385,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                             sampleRate: AudioCaptureService.sampleRate,
                             isFinal: result.isFinal
                         )
+                        session.provisionalSpeaker = (speaker, session.utterancePCMData.count)
                     } else {
                         speaker = "Speaker 1"
                     }
@@ -407,6 +417,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                     session.currentRequest = nil
                     session.currentTask = nil
                     session.utterancePCMData = Data()
+                    session.provisionalSpeaker = nil
                 } else {
                     let seg = TranscriptSegment(
                         id: session.currentSegmentId,

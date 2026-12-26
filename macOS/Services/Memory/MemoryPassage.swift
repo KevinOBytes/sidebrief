@@ -44,9 +44,10 @@ public struct MemoryPassage: Identifiable, Sendable, Hashable {
     }
 }
 
-/// A source that is read in full and searched on this Mac.
+/// Files that are read in full and searched on this Mac.
 protocol LocalMemorySource: Sendable {
-    func loadPassages() async throws -> [MemoryPassage]
+    func files() throws -> [URL]
+    func passages(in file: URL) throws -> [MemoryPassage]
 }
 
 public enum MemorySourceError: LocalizedError, Equatable {
