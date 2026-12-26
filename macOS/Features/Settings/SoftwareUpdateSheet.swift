@@ -20,11 +20,11 @@ public struct SoftwareUpdateSheet: View {
                     if updater.updateAvailable {
                         Text("Sidebrief v\(updater.latestVersion) is now available (you have v\(updater.currentVersion)). Would you like to download it now?")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.quiet)
                     } else {
                         Text("You're running the latest version of Sidebrief (v\(updater.currentVersion)).")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundStyle(.quiet)
                     }
                 }
             }
@@ -34,11 +34,11 @@ public struct SoftwareUpdateSheet: View {
                     Text("Release Notes:")
                         .font(.caption)
                         .fontWeight(.semibold)
-                        .foregroundColor(.secondary)
+                        .foregroundStyle(.quiet)
 
                     ScrollView {
                         Text(updater.releaseNotes)
-                            .font(.system(size: 12, design: .monospaced))
+                            .font(.callout)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(10)
                     }

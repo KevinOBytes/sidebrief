@@ -1,575 +1,164 @@
-import Foundation
 @preconcurrency import AVFoundation
-import ScreenCaptureKit
-import CoreAudio
+@preconcurrency import ScreenCaptureKit
 
-public protocol AudioCaptureServiceDelegate: AnyObject, Sendable {
-    func audioCaptureService(_ service: AudioCaptureService, didUpdateMicMeter meter: AudioLevelMeter)
-    func audioCaptureService(_ service: AudioCaptureService, didUpdateSystemMeter meter: AudioLevelMeter)
-    func audioCaptureService(_ service: AudioCaptureService, didFinalizeChunk chunk: AudioChunk)
-    func audioCaptureService(_ service: AudioCaptureService, didChangeState state: AudioCaptureState)
+public enum CaptureEvent: Sendable {
+    case level(AudioSourceType, AudioLevelMeter)
+    case savedChunk(AudioChunk)
+    /// What is wrong with a source, in words for the user, or nil when it works again.
+    case problem(AudioSourceType, String?)
 }
 
-public final class AudioCaptureService: NSObject, @unchecked Sendable {
-    public static let sampleRate: Double = 48000.0
-    public static let channelCount: Int = 1
+/// A stretch of captured audio, ready for transcription.
+public struct CapturedAudio: Sendable {
+    public let track: AudioTrack
+    public let pcm: Data
+    public let startMs: Int64
+    public var sampleCount: Int { pcm.count / MemoryLayout<Int16>.size }
+}
 
-    private let syncQueue = DispatchQueue(label: "com.sidebrief.audio.state", qos: .userInitiated)
+public enum CaptureError: LocalizedError {
+    case nothingToRecord([String])
 
-    private var _currentState: AudioCaptureState = .idle
-    public var currentState: AudioCaptureState {
-        syncQueue.sync { _currentState }
+    public var errorDescription: String? {
+        switch self {
+        case .nothingToRecord(let reasons): (["Recording couldn't start."] + reasons).joined(separator: " ")
+        }
+    }
+}
+
+/// Records the microphone and the Mac's sound output as two separate encrypted tracks.
+///
+/// One source can fail without stopping the other, and every failure is reported as an event.
+public final class AudioCaptureService: @unchecked Sendable {
+    public static let sampleRate: Double = 48_000
+
+    public let events: AsyncStream<CaptureEvent>
+    private let eventInput: AsyncStream<CaptureEvent>.Continuation
+
+    /// Everything that belongs to the current recording.
+    private struct Session {
+        var clock = RecordingClock()
+        let onAudio: @Sendable (CapturedAudio) -> Void
+        var tracks: [AudioSourceType: AudioTrack] = [:]
+        var recorders: [AudioSourceType: TrackRecorder] = [:]
+        var lastLevelAt: [AudioSourceType: ContinuousClock.Instant] = [:]
     }
 
-    private var _currentMeetingId: String?
-    public var currentMeetingId: String? {
-        syncQueue.sync { _currentMeetingId }
+    private let lock = NSLock()
+    private var session: Session?
+    private var microphone: MicrophoneSource?
+    private var systemAudio: SystemAudioSource?
+
+    public init() {
+        (events, eventInput) = AsyncStream.makeStream(of: CaptureEvent.self)
     }
 
-    private var _micTrack: AudioTrack?
-    public var micTrack: AudioTrack? {
-        syncQueue.sync { _micTrack }
-    }
-
-    private var _systemTrack: AudioTrack?
-    public var systemTrack: AudioTrack? {
-        syncQueue.sync { _systemTrack }
-    }
-
-    public weak var delegate: AudioCaptureServiceDelegate?
-
-    // Audio Callbacks for Streaming STT (16kHz or 48kHz PCM)
-    public var onMicPCMData: (@Sendable (Data, Int, Int64) -> Void)?
-    public var onSystemPCMData: (@Sendable (Data, Int, Int64) -> Void)?
-
-    // AVFoundation Microphone Engine
-    private let audioEngine = AVAudioEngine()
-    private var isAudioEngineRunning = false
-
-    // ScreenCaptureKit System Audio
-    private var scStream: SCStream?
-    private var scFilter: SCContentFilter?
-    private var scStreamOutput: SystemAudioOutputHandler?
-
-    // Encrypted Chunk Writers
-    private var micChunkWriter: EncryptedChunkWriter?
-    private var systemChunkWriter: EncryptedChunkWriter?
-
-    // Monotonic Timeline
-    private var meetingStartTimeMs: Int64 = 0
-    private var _isPaused = false
-    private var isPaused: Bool {
-        syncQueue.sync { _isPaused }
-    }
-
-    private let processingQueue = DispatchQueue(label: "com.sidebrief.audio.processing", qos: .userInitiated)
-
-    private var hasRequestedScreenCaptureAccess = false
-
-    public override init() {
-        super.init()
-    }
-
-    // MARK: - Lifecycle
-
-    public func startCapture(
+    /// Starts both sources. Throws only when neither of them works.
+    /// - Returns: The tracks that are recording.
+    public func start(
         meetingId: String,
-        scope: SystemCaptureScope = .wholeSystem,
-        journalDirectory: URL? = nil
-    ) async throws {
-        let shouldProceed: Bool = syncQueue.sync {
-            guard _currentState == .idle || _currentState == .failed else { return false }
-            _currentState = .initializing
-            _currentMeetingId = meetingId
-            _isPaused = false
-            return true
+        onAudio: @escaping @Sendable (CapturedAudio) -> Void
+    ) async throws -> [AudioTrack] {
+        let epoch = Int64(Date().timeIntervalSince1970 * 1_000)
+        var session = Session(onAudio: onAudio)
+        for source in [AudioSourceType.microphone, .systemAudio] {
+            let track = AudioTrack(
+                id: MeetingRecording.trackId(for: source),
+                meetingId: meetingId,
+                sourceType: source,
+                deviceName: source == .microphone ? "Microphone" : "Mac audio",
+                streamEpoch: epoch
+            )
+            session.tracks[source] = track
+            session.recorders[source] = TrackRecorder(
+                writer: try EncryptedChunkWriter(meetingId: meetingId, trackId: track.id, streamEpoch: epoch),
+                onSaved: { [eventInput] in eventInput.yield(.savedChunk($0)) },
+                onProblem: { [eventInput] in eventInput.yield(.problem(source, $0)) }
+            )
         }
+        let started = session
+        lock.withLock { self.session = started }
 
-        guard shouldProceed else { return }
-
-        // Request Microphone permission if not determined
-        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
-        if micStatus == .notDetermined {
-            _ = await AVCaptureDevice.requestAccess(for: .audio)
-        }
-
-        meetingStartTimeMs = Int64(Date().timeIntervalSince1970 * 1000)
-        let streamEpoch = meetingStartTimeMs
-
-        // Setup Tracks
-        let mic = AudioTrack(
-            meetingId: meetingId,
-            sourceType: .microphone,
-            deviceName: "Default Input",
-            sampleRate: Self.sampleRate,
-            channelCount: Self.channelCount,
-            streamEpoch: streamEpoch
+        let microphone = MicrophoneSource(
+            onAudio: { [weak self] in self?.receive($0, from: .microphone) },
+            onProblem: { [eventInput] in eventInput.yield(.problem(.microphone, $0)) }
         )
-        let sys = AudioTrack(
-            meetingId: meetingId,
-            sourceType: .systemAudio,
-            deviceName: "System Output",
-            sampleRate: Self.sampleRate,
-            channelCount: Self.channelCount,
-            streamEpoch: streamEpoch
+        let systemAudio = SystemAudioSource(
+            onAudio: { [weak self] in self?.receive($0, from: .systemAudio) },
+            onProblem: { [eventInput] in eventInput.yield(.problem(.systemAudio, $0)) }
         )
 
-        syncQueue.sync {
-            _micTrack = mic
-            _systemTrack = sys
-        }
-
-        // Initialize Encrypted Chunk Writers
-        self.micChunkWriter = try EncryptedChunkWriter(
-            meetingId: meetingId,
-            trackId: mic.id,
-            journalDirectory: journalDirectory,
-            sampleRate: Self.sampleRate,
-            channelCount: Self.channelCount,
-            chunkDurationSeconds: 2.0,
-            streamEpoch: streamEpoch
-        )
-
-        self.systemChunkWriter = try EncryptedChunkWriter(
-            meetingId: meetingId,
-            trackId: sys.id,
-            journalDirectory: journalDirectory,
-            sampleRate: Self.sampleRate,
-            channelCount: Self.channelCount,
-            chunkDurationSeconds: 2.0,
-            streamEpoch: streamEpoch
-        )
-
-        // Start Microphone capture
-        try setupMicrophoneCapture()
-
-        // Start System Audio capture via ScreenCaptureKit
-        try await setupScreenCaptureKitAudio(scope: scope)
-
-        syncQueue.sync {
-            if _currentState != .degraded {
-                _currentState = .capturing
-            }
-        }
-        let finalState = syncQueue.sync { _currentState }
-        delegate?.audioCaptureService(self, didChangeState: finalState)
-    }
-
-    public func pauseCapture() {
-        let didPause: Bool = syncQueue.sync {
-            guard _currentState == .capturing else { return false }
-            _isPaused = true
-            _currentState = .paused
-            return true
-        }
-
-        if didPause {
-            delegate?.audioCaptureService(self, didChangeState: .paused)
-        }
-    }
-
-    public func resumeCapture() {
-        let didResume: Bool = syncQueue.sync {
-            guard _currentState == .paused else { return false }
-            _isPaused = false
-            _currentState = .capturing
-            return true
-        }
-
-        if didResume {
-            delegate?.audioCaptureService(self, didChangeState: .capturing)
-        }
-    }
-
-    public func stopCapture() async throws -> [AudioChunk] {
-        syncQueue.sync {
-            _currentState = .idle
-            _isPaused = true
-        }
-
-        // Stop Audio Engine
-        if audioEngine.isRunning {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            audioEngine.stop()
-            isAudioEngineRunning = false
-        }
-
-        // Stop SCStream
-        if let scStream = scStream {
-            try? await scStream.stopCapture()
-            self.scStream = nil
-        }
-
-        // Flush remaining chunks from writers
-        var allChunks: [AudioChunk] = []
-
-        if let micWriter = micChunkWriter {
-            if let lastChunk = try? await micWriter.flush() {
-                delegate?.audioCaptureService(self, didFinalizeChunk: lastChunk)
-            }
-            allChunks.append(contentsOf: await micWriter.getFinalizedChunks())
-        }
-
-        if let sysWriter = systemChunkWriter {
-            if let lastChunk = try? await sysWriter.flush() {
-                delegate?.audioCaptureService(self, didFinalizeChunk: lastChunk)
-            }
-            allChunks.append(contentsOf: await sysWriter.getFinalizedChunks())
-        }
-
-        delegate?.audioCaptureService(self, didChangeState: .idle)
-        return allChunks
-    }
-
-    public func currentOffsetMs() -> Int64 {
-        return max(0, Int64(Date().timeIntervalSince1970 * 1000) - meetingStartTimeMs)
-    }
-
-    // MARK: - Microphone Capture (AVFoundation)
-
-    private func setupMicrophoneCapture() throws {
-        let inputNode = audioEngine.inputNode
-        let nativeFormat = inputNode.inputFormat(forBus: 0)
-
-        // Ensure valid hardware format
-        guard nativeFormat.sampleRate > 0 && nativeFormat.channelCount > 0 else {
-            return
-        }
-
-        // Target format: 48kHz Mono 16-bit Float/PCM
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: Self.sampleRate,
-            channels: AVAudioChannelCount(Self.channelCount),
-            interleaved: true
-        ) else {
-            return
-        }
-
-        guard let converter = AVAudioConverter(from: nativeFormat, to: targetFormat) else {
-            return
-        }
-
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 2048, format: nativeFormat) { [weak self] buffer, time in
-            guard let self = self, !self.isPaused else { return }
-
-            // Meter calculation on raw buffer (non-blocking)
-            let meter = Self.computeAudioMeter(from: buffer)
-            DispatchQueue.main.async {
-                self.delegate?.audioCaptureService(self, didUpdateMicMeter: meter)
-            }
-
-            // Convert to 48kHz 16-bit mono
-            let frameCount = AVAudioFrameCount(Double(buffer.frameLength) * Self.sampleRate / nativeFormat.sampleRate)
-            guard let convertedBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: max(frameCount, 1024)) else {
-                return
-            }
-
-            var hasProvidedData = false
-            var error: NSError?
-            let status = converter.convert(to: convertedBuffer, error: &error) { inNumPackets, outStatus in
-                if !hasProvidedData {
-                    hasProvidedData = true
-                    outStatus.pointee = .haveData
-                    return buffer
-                } else {
-                    outStatus.pointee = .noDataNow
-                    return nil
-                }
-            }
-
-            if status != .error, let channelData = convertedBuffer.int16ChannelData {
-                let sampleCount = Int(convertedBuffer.frameLength)
-                let byteCount = sampleCount * 2
-                let data = Data(bytes: channelData[0], count: byteCount)
-                let offsetMs = self.currentOffsetMs()
-
-                self.processingQueue.async { [weak self] in
-                    guard let self = self else { return }
-                    // 1. Immediately forward to streaming STT callback in strict FIFO order
-                    self.onMicPCMData?(data, sampleCount, offsetMs)
-
-                    // 2. Off-thread journal encryption & disk chunk writing (does not block or reorder STT)
-                    Task {
-                        if let chunk = try? await self.micChunkWriter?.appendAudioData(data, sampleCount: sampleCount) {
-                            DispatchQueue.main.async {
-                                self.delegate?.audioCaptureService(self, didFinalizeChunk: chunk)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        audioEngine.prepare()
-        try audioEngine.start()
-        isAudioEngineRunning = true
-    }
-
-    // MARK: - ScreenCaptureKit System Audio
-
-    private func setupScreenCaptureKitAudio(scope: SystemCaptureScope) async throws {
+        var working: [AudioTrack] = []
+        var problems: [String] = []
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let display = content.displays.first else {
-                syncQueue.sync {
-                    _currentState = .degraded
-                }
-                delegate?.audioCaptureService(self, didChangeState: .degraded)
-                return
-            }
-
-            let filter: SCContentFilter
-            switch scope {
-            case .wholeSystem:
-                filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])
-            case .selectedApplication(let bundleId, _):
-                let apps = content.applications.filter { $0.bundleIdentifier == bundleId }
-                filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
-            }
-            self.scFilter = filter
-
-            let config = SCStreamConfiguration()
-            config.capturesAudio = true
-            config.excludesCurrentProcessAudio = true
-            config.sampleRate = Int(Self.sampleRate)
-            config.channelCount = Self.channelCount
-
-            let outputHandler = SystemAudioOutputHandler(service: self)
-            self.scStreamOutput = outputHandler
-
-            let stream = SCStream(filter: filter, configuration: config, delegate: outputHandler)
-            try stream.addStreamOutput(outputHandler, type: .audio, sampleHandlerQueue: processingQueue)
-            try await stream.startCapture()
-            self.scStream = stream
+            try await microphone.start()
+            self.microphone = microphone
+            working.append(started.tracks[.microphone]!)
         } catch {
-            syncQueue.sync {
-                _currentState = .degraded
-            }
-            delegate?.audioCaptureService(self, didChangeState: .degraded)
+            problems.append(error.localizedDescription)
+            eventInput.yield(.problem(.microphone, error.localizedDescription))
+        }
+        do {
+            try await systemAudio.start()
+            self.systemAudio = systemAudio
+            working.append(started.tracks[.systemAudio]!)
+        } catch {
+            problems.append(error.localizedDescription)
+            eventInput.yield(.problem(.systemAudio, error.localizedDescription))
+        }
+
+        guard !working.isEmpty else {
+            await stop()
+            throw CaptureError.nothingToRecord(problems)
+        }
+        return working
+    }
+
+    public func setPaused(_ isPaused: Bool) {
+        lock.withLock { session?.clock.setPaused(isPaused) }
+    }
+
+    /// Stops both sources and returns when all their audio has been saved.
+    public func stop() async {
+        microphone?.stop()
+        await systemAudio?.stop()
+        microphone = nil
+        systemAudio = nil
+        let ended = lock.withLock {
+            defer { session = nil }
+            return session
+        }
+        for recorder in (ended?.recorders ?? [:]).values {
+            await recorder.finish()
         }
     }
 
-    // MARK: - Internal System Audio Handler
-
-    fileprivate func handleSystemAudioBuffer(_ sampleBuffer: CMSampleBuffer) {
-        guard !isPaused else { return }
-
-        guard let formatDesc = CMSampleBufferGetFormatDescription(sampleBuffer),
-              let asbd = CMAudioFormatDescriptionGetStreamBasicDescription(formatDesc)?.pointee else {
-            return
+    private func receive(_ pcm: Data, from source: AudioSourceType) {
+        guard !pcm.isEmpty else { return }
+        let now = ContinuousClock.now
+        let current: (Session, showsLevel: Bool)? = lock.withLock {
+            guard let session, !session.clock.isPaused else { return nil }
+            // Ten updates a second are enough for a meter.
+            let showsLevel = session.lastLevelAt[source].map { now - $0 > .milliseconds(100) } ?? true
+            if showsLevel { self.session?.lastLevelAt[source] = now }
+            return (session, showsLevel)
         }
+        guard let (session, showsLevel) = current, let track = session.tracks[source] else { return }
 
-        var blockBuffer: CMBlockBuffer?
-        let channelCount = max(1, Int(asbd.mChannelsPerFrame))
-        let ablPointer = AudioBufferList.allocate(maximumBuffers: channelCount)
-        defer { free(UnsafeMutableRawPointer(mutating: ablPointer.unsafePointer)) }
+        let lengthMs = Double(pcm.count / 2) / Self.sampleRate * 1_000
+        let startMs = session.clock.startMs(ofAudioEndingAt: now, lengthMs: lengthMs)
 
-        let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
-            sampleBuffer,
-            bufferListSizeNeededOut: nil,
-            bufferListOut: ablPointer.unsafeMutablePointer,
-            bufferListSize: AudioBufferList.sizeInBytes(maximumBuffers: channelCount),
-            blockBufferAllocator: nil,
-            blockBufferMemoryAllocator: nil,
-            flags: 0,
-            blockBufferOut: &blockBuffer
-        )
-
-        guard status == noErr, let firstBuffer = ablPointer.first, let rawData = firstBuffer.mData else {
-            return
-        }
-
-        let byteCount = Int(firstBuffer.mDataByteSize)
-        guard byteCount > 0 else { return }
-
-        let isFloat = (asbd.mFormatFlags & kAudioFormatFlagIsFloat) != 0
-        let isNonInterleaved = (asbd.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
-        let bits = asbd.mBitsPerChannel
-        let buffers = Array(ablPointer)
-
-        var pcmData = Data()
-        var sampleCount = 0
-
-        if isFloat && bits == 32 {
-            if isNonInterleaved && buffers.count > 1 {
-                // Non-interleaved multi-channel: each buffer contains one channel
-                let frames = Int(buffers[0].mDataByteSize) / MemoryLayout<Float32>.size
-                guard frames > 0 else { return }
-                let chPointers = buffers.compactMap { $0.mData?.bindMemory(to: Float32.self, capacity: frames) }
-                guard chPointers.count == buffers.count else { return }
-
-                var outPcm = Data(count: frames * MemoryLayout<Int16>.size)
-                outPcm.withUnsafeMutableBytes { outRaw in
-                    guard let outPtr = outRaw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
-                    for f in 0..<frames {
-                        var sum: Float = 0
-                        for ch in 0..<buffers.count {
-                            sum += chPointers[ch][f]
-                        }
-                        let avg = sum / Float(buffers.count)
-                        outPtr[f] = Int16(max(-1.0, min(1.0, avg)) * 32767.0)
-                    }
-                }
-                pcmData = outPcm
-                sampleCount = frames
-            } else {
-                // Interleaved multi-channel (e.g. standard stereo) or mono
-                let totalFloats = byteCount / MemoryLayout<Float32>.size
-                let frames = totalFloats / channelCount
-                guard frames > 0 else { return }
-                let floatPtr = rawData.bindMemory(to: Float32.self, capacity: totalFloats)
-
-                var outPcm = Data(count: frames * MemoryLayout<Int16>.size)
-                outPcm.withUnsafeMutableBytes { outRaw in
-                    guard let outPtr = outRaw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
-                    for f in 0..<frames {
-                        var sum: Float = 0
-                        let base = f * channelCount
-                        for ch in 0..<channelCount {
-                            sum += floatPtr[base + ch]
-                        }
-                        let avg = sum / Float(channelCount)
-                        outPtr[f] = Int16(max(-1.0, min(1.0, avg)) * 32767.0)
-                    }
-                }
-                pcmData = outPcm
-                sampleCount = frames
-            }
-        } else if bits == 16 {
-            let totalInt16 = byteCount / MemoryLayout<Int16>.size
-            let frames = totalInt16 / channelCount
-            guard frames > 0 else { return }
-            let int16Ptr = rawData.bindMemory(to: Int16.self, capacity: totalInt16)
-
-            var outPcm = Data(count: frames * MemoryLayout<Int16>.size)
-            outPcm.withUnsafeMutableBytes { outRaw in
-                guard let outPtr = outRaw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
-                for f in 0..<frames {
-                    var sum: Int32 = 0
-                    let base = f * channelCount
-                    for ch in 0..<channelCount {
-                        sum += Int32(int16Ptr[base + ch])
-                    }
-                    outPtr[f] = Int16(sum / Int32(channelCount))
-                }
-            }
-            pcmData = outPcm
-            sampleCount = frames
-        } else {
-            return
-        }
-
-        // Resample to exact 48kHz mono if source sample rate differs (e.g. 44.1kHz bluetooth/DAC)
-        if asbd.mSampleRate > 0 && abs(asbd.mSampleRate - Self.sampleRate) > 50.0 && sampleCount > 1 {
-            let srcRate = asbd.mSampleRate
-            let dstRate = Self.sampleRate
-            let ratio = dstRate / srcRate
-            let outCount = Int(Double(sampleCount) * ratio)
-            var resampledData = Data(count: outCount * MemoryLayout<Int16>.size)
-
-            resampledData.withUnsafeMutableBytes { outRaw in
-                guard let outPtr = outRaw.baseAddress?.assumingMemoryBound(to: Int16.self) else { return }
-                pcmData.withUnsafeBytes { rawPtr in
-                    let inSamples = rawPtr.bindMemory(to: Int16.self)
-                    for i in 0..<outCount {
-                        let srcIndex = Double(i) / ratio
-                        let idx0 = Int(srcIndex)
-                        let idx1 = min(idx0 + 1, sampleCount - 1)
-                        let frac = Float(srcIndex - Double(idx0))
-                        let s0 = Float(inSamples[idx0])
-                        let s1 = Float(inSamples[idx1])
-                        let interpolated = s0 + frac * (s1 - s0)
-                        outPtr[i] = Int16(max(-32768.0, min(32767.0, interpolated)))
-                    }
-                }
-            }
-            pcmData = resampledData
-            sampleCount = outCount
-        }
-
-        let offsetMs = currentOffsetMs()
-
-        // Compute meter
-        let meter = Self.computeMeterFromPCM16(data: pcmData)
-        DispatchQueue.main.async {
-            self.delegate?.audioCaptureService(self, didUpdateSystemMeter: meter)
-        }
-
-        // 1. Immediately forward to streaming STT callback in strict FIFO order
-        self.onSystemPCMData?(pcmData, sampleCount, offsetMs)
-
-        // 2. Off-thread journal encryption & disk chunk writing (does not block or reorder STT)
-        Task { [weak self] in
-            guard let self = self else { return }
-            if let chunk = try? await self.systemChunkWriter?.appendAudioData(pcmData, sampleCount: sampleCount) {
-                DispatchQueue.main.async {
-                    self.delegate?.audioCaptureService(self, didFinalizeChunk: chunk)
-                }
-            }
-        }
-    }
-
-    // MARK: - Meter Helpers
-
-    public static func computeAudioMeter(from buffer: AVAudioPCMBuffer) -> AudioLevelMeter {
-        guard let channelData = buffer.floatChannelData else {
-            return AudioLevelMeter()
-        }
-        let frameLength = Int(buffer.frameLength)
-        guard frameLength > 0 else { return AudioLevelMeter() }
-
-        var sum: Float = 0.0
-        var peak: Float = 0.0
-
-        let channelSamples = channelData[0]
-        for i in 0..<frameLength {
-            let sample = abs(channelSamples[i])
-            if sample > peak { peak = sample }
-            sum += sample * sample
-        }
-
-        let rms = sqrt(sum / Float(frameLength))
-        return AudioLevelMeter.from(rms: rms, peak: peak)
+        session.recorders[source]?.append(pcm, startMs: startMs)
+        session.onAudio(CapturedAudio(track: track, pcm: pcm, startMs: Int64(startMs)))
+        if showsLevel { eventInput.yield(.level(source, Self.computeMeterFromPCM16(data: pcm))) }
     }
 
     public static func computeMeterFromPCM16(data: Data) -> AudioLevelMeter {
-        let sampleCount = data.count / 2
-        guard sampleCount > 0 else { return AudioLevelMeter() }
-
-        var sum: Float = 0.0
-        var peak: Float = 0.0
-
-        data.withUnsafeBytes { rawBuffer in
-            guard let samples = rawBuffer.bindMemory(to: Int16.self).baseAddress else { return }
-            for i in 0..<sampleCount {
-                let sampleFloat = abs(Float(samples[i]) / 32768.0)
-                if sampleFloat > peak { peak = sampleFloat }
-                sum += sampleFloat * sampleFloat
-            }
+        let count = data.count / MemoryLayout<Int16>.size
+        guard count > 0 else { return AudioLevelMeter() }
+        let peak = data.withUnsafeBytes { raw in
+            (0..<count).reduce(0) { max($0, abs(Int(raw.loadUnaligned(fromByteOffset: $1 * 2, as: Int16.self)))) }
         }
-
-        let rms = sqrt(sum / Float(sampleCount))
-        return AudioLevelMeter.from(rms: rms, peak: peak)
-    }
-}
-
-// MARK: - SCStreamDelegate & SCStreamOutput
-
-private final class SystemAudioOutputHandler: NSObject, SCStreamDelegate, SCStreamOutput, @unchecked Sendable {
-    private weak var service: AudioCaptureService?
-
-    init(service: AudioCaptureService) {
-        self.service = service
-    }
-
-    func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
-        guard type == .audio else { return }
-        service?.handleSystemAudioBuffer(sampleBuffer)
-    }
-
-    func stream(_ stream: SCStream, didStopWithError error: Error) {
-        // Capture stopped or interrupted
+        return AudioLevelMeter.from(rms: Float(PCM16.rms(data) / 32_768), peak: Float(peak) / 32_768)
     }
 }

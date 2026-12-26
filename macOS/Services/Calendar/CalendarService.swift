@@ -61,6 +61,17 @@ public struct CalendarMeetingEvent: Identifiable, Sendable, Hashable {
     }
 }
 
+extension CalendarMeetingEvent {
+    /// Meetings that haven't ended, in order. The same meeting in two calendars is listed once.
+    static func upcoming(_ events: [CalendarMeetingEvent], at now: Date) -> [CalendarMeetingEvent] {
+        var seen: Set<String> = []
+        return events
+            .filter { $0.endDate > now }
+            .sorted { $0.startDate < $1.startDate }
+            .filter { seen.insert("\($0.title)|\($0.startDate.timeIntervalSince1970)").inserted }
+    }
+}
+
 /// Service managing macOS Calendar (EventKit) integration, detecting scheduled calls,
 /// extracting meeting links (Zoom/Meet/Teams), and providing zero-friction meeting pre-population.
 public final class CalendarService: ObservableObject, @unchecked Sendable {
@@ -87,48 +98,30 @@ public final class CalendarService: ObservableObject, @unchecked Sendable {
     // MARK: - Authorization
 
     public func checkAuthorization() {
-        let status = EKEventStore.authorizationStatus(for: .event)
-        if #available(macOS 14.0, *) {
-            DispatchQueue.main.async {
-                self.hasCalendarAccess = (status == .fullAccess)
-            }
-        } else {
-            DispatchQueue.main.async {
-                self.hasCalendarAccess = (status == .authorized)
-            }
-        }
-        if hasCalendarAccess {
-            fetchUpcomingMeetings()
-        }
+        applyAccess(granted: EKEventStore.authorizationStatus(for: .event) == .fullAccess)
     }
 
     public func requestAccess(completion: @escaping @Sendable (Bool) -> Void) {
-        if #available(macOS 14.0, *) {
-            eventStore.requestFullAccessToEvents { [weak self] granted, _ in
-                DispatchQueue.main.async {
-                    self?.hasCalendarAccess = granted
-                    if granted {
-                        self?.fetchUpcomingMeetings()
-                    }
-                    completion(granted)
-                }
-            }
-        } else {
-            eventStore.requestAccess(to: .event) { [weak self] granted, _ in
-                DispatchQueue.main.async {
-                    self?.hasCalendarAccess = granted
-                    if granted {
-                        self?.fetchUpcomingMeetings()
-                    }
-                    completion(granted)
-                }
-            }
+        eventStore.requestFullAccessToEvents { [weak self] granted, _ in
+            self?.applyAccess(granted: granted)
+            DispatchQueue.main.async { completion(granted) }
+        }
+    }
+
+    /// Publishes the access state on the main queue and loads events when access is granted.
+    private func applyAccess(granted: Bool) {
+        DispatchQueue.main.async {
+            self.hasCalendarAccess = granted
+        }
+        if granted {
+            fetchUpcomingMeetings()
         }
     }
 
     // MARK: - Event Fetching
 
     public func fetchUpcomingMeetings() {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return }
         queue.async { [weak self] in
             guard let self = self else { return }
 
@@ -140,6 +133,8 @@ public final class CalendarService: ObservableObject, @unchecked Sendable {
             let rawEvents = self.eventStore.events(matching: predicate)
 
             let filtered = rawEvents.compactMap { ekEvent -> CalendarMeetingEvent? in
+                // Holidays, birthdays and "working from the office" aren't meetings.
+                if ekEvent.isAllDay || ekEvent.status == .canceled { return nil }
                 // Skip cancelled or declined invitations
                 if let attendees = ekEvent.attendees {
                     let userDeclined = attendees.contains { $0.isCurrentUser && $0.participantStatus == .declined }
@@ -167,11 +162,12 @@ public final class CalendarService: ObservableObject, @unchecked Sendable {
                     locationOrURL: detectedLink ?? ekEvent.location,
                     notes: ekEvent.notes
                 )
-            }.sorted { $0.startDate < $1.startDate }
+            }
+            let meetings = CalendarMeetingEvent.upcoming(filtered, at: Date())
 
             DispatchQueue.main.async {
-                self.upcomingEvents = filtered
-                self.nextMeeting = filtered.first { $0.endDate > Date() }
+                self.upcomingEvents = meetings
+                self.nextMeeting = meetings.first
             }
         }
     }

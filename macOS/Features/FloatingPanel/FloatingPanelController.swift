@@ -1,130 +1,42 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
+/// Shows one small window above other apps, including full-screen ones.
 @MainActor
-public final class FloatingPanelController: NSWindowController {
-    public static let shared = FloatingPanelController()
+final class FloatingPanelController {
+    static let shared = FloatingPanelController()
 
-    private var panel: NSPanel?
-    private var hasPositionedInitially: Bool = false
-    private weak var previouslyVisibleMainWindow: NSWindow?
+    private lazy var panel = Self.makePanel()
 
-    public var isPanelVisible: Bool {
-        panel?.isVisible ?? false
-    }
-
-    public init() {
+    static func makePanel() -> NSPanel {
         let panel = NSPanel(
-            contentRect: NSRect(x: 100, y: 100, width: 460, height: 600),
-            styleMask: [.nonactivatingPanel, .titled, .resizable, .fullSizeContentView, .closable],
+            contentRect: NSRect(x: 0, y: 0, width: 400, height: 420),
+            styleMask: [.nonactivatingPanel, .utilityWindow, .titled, .closable, .resizable],
             backing: .buffered,
-            defer: false
+            defer: true
         )
-
-        panel.title = "Sidebrief Copilot"
+        panel.title = "Sidebrief"
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        panel.isMovableByWindowBackground = true
-        panel.isFloatingPanel = true
         panel.becomesKeyOnlyIfNeeded = true
-        panel.titlebarAppearsTransparent = true
-        panel.titleVisibility = .hidden
-        panel.backgroundColor = .clear
-        panel.hasShadow = true
-        // Stealth Mode: Window is excluded from screen capture (Zoom, Google Meet, Microsoft Teams, Slack screen shares)
+        panel.isReleasedWhenClosed = false
+        panel.hidesOnDeactivate = false
+        // Asks capture apps to leave the panel out. Newer ones can ignore this, so nothing in the app promises it.
         panel.sharingType = .none
-        panel.minSize = NSSize(width: 320, height: 180)
-        panel.maxSize = NSSize(width: 600, height: 900)
-        panel.setFrameAutosaveName("SidebriefFloatingPanelAutosave")
-
-        super.init(window: panel)
-        self.panel = panel
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    public func showPanel(with view: AnyView, hideMainWindow: Bool = true) {
-        guard let panel = self.panel else { return }
-        panel.contentView = NSHostingView(rootView: view)
-
-        if !hasPositionedInitially {
-            let restored = panel.setFrameUsingName("SidebriefFloatingPanelAutosave")
-            if !restored, let screen = NSScreen.main {
-                let screenRect = screen.visibleFrame
-                let x = screenRect.maxX - 480
-                let y = screenRect.midY - 300
-                panel.setFrame(NSRect(x: x, y: y, width: 460, height: 600), display: true)
-            }
-            hasPositionedInitially = true
+        panel.contentMinSize = NSSize(width: 360, height: 220)
+        if !panel.setFrameUsingName("SidebriefPanel"), let screen = NSScreen.main?.visibleFrame {
+            panel.setFrameOrigin(NSPoint(x: screen.maxX - 424, y: screen.maxY - 444))
         }
-
-        // Animate main window fade out if requested
-        if hideMainWindow {
-            if let mainWindow = NSApplication.shared.windows.first(where: { $0 != panel && !($0 is NSPanel) && $0.isVisible }) {
-                self.previouslyVisibleMainWindow = mainWindow
-                NSAnimationContext.runAnimationGroup({ context in
-                    context.duration = 0.22
-                    context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                    mainWindow.animator().alphaValue = 0.0
-                }, completionHandler: {
-                    Task { @MainActor in
-                        mainWindow.orderOut(nil)
-                        mainWindow.alphaValue = 1.0
-                    }
-                })
-            }
-        }
-
-        // Animate HUD panel fade in
-        panel.alphaValue = 0.0
-        panel.orderFrontRegardless()
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.22
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            panel.animator().alphaValue = 1.0
-        }
+        panel.setFrameAutosaveName("SidebriefPanel")
+        return panel
     }
 
-    public func hidePanel() {
-        hidePanelAndRestoreMainWindow()
-    }
-
-    public func hidePanelAndRestoreMainWindow() {
-        guard let panel = self.panel else { return }
-
-        // Animate HUD panel fade out
-        NSAnimationContext.runAnimationGroup({ context in
-            context.duration = 0.18
-            context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-            panel.animator().alphaValue = 0.0
-        }, completionHandler: {
-            Task { @MainActor in
-                panel.orderOut(nil)
-                panel.alphaValue = 1.0
-            }
-        })
-
-        // Restore main window with smooth fade in
-        let targetWindow = self.previouslyVisibleMainWindow ?? NSApplication.shared.windows.first(where: { $0 != panel && !($0 is NSPanel) })
-        if let mainWindow = targetWindow {
-            mainWindow.alphaValue = 0.0
-            mainWindow.makeKeyAndOrderFront(nil)
-            NSApplication.shared.activate(ignoringOtherApps: true)
-            NSAnimationContext.runAnimationGroup { context in
-                context.duration = 0.22
-                context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-                mainWindow.animator().alphaValue = 1.0
-            }
-        }
-    }
-
-    public func togglePanel(with view: AnyView) {
-        if isPanelVisible {
-            hidePanelAndRestoreMainWindow()
+    func toggle(@ViewBuilder _ content: () -> some View) {
+        if panel.isVisible {
+            panel.orderOut(nil)
         } else {
-            showPanel(with: view, hideMainWindow: true)
+            panel.contentView = NSHostingView(rootView: content())
+            panel.orderFrontRegardless()
         }
     }
 }

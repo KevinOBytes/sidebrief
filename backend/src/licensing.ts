@@ -3,13 +3,19 @@ import crypto from 'crypto';
 import Stripe from 'stripe';
 import { query } from './db.js';
 import { sendLicenseKeyEmail } from './email.js';
+import { InvalidInput } from './input.js';
 
-const stripeSecretKey = process.env.STRIPE_SECRET_KEY || '';
-const stripeWebhookSecret = process.env.STRIPE_WEBHOOK_SECRET || '';
+/** Payments need both Stripe settings. Without them nothing is sold and no licence is issued. */
+export class PaymentsNotConfigured extends Error {}
 
-export const stripe = stripeSecretKey
-  ? new Stripe(stripeSecretKey, { apiVersion: '2025-01-27.acacia' as any })
-  : null;
+function stripeSettings(): { stripe: Stripe; webhookSecret: string } {
+  const secretKey = process.env.STRIPE_SECRET_KEY;
+  const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+  if (!secretKey || !webhookSecret) {
+    throw new PaymentsNotConfigured('Buying a licence is not set up on this server.');
+  }
+  return { stripe: new Stripe(secretKey), webhookSecret };
+}
 
 /**
  * Generates a formatted cryptographic license key.
@@ -41,55 +47,13 @@ export interface LicenseRecord {
 }
 
 /**
- * Creates a Stripe Checkout Session for a one-time $19.99 purchase.
+ * Starts a one-time purchase. Stripe sends people back to this server's own pages only.
  */
 export async function createCheckoutSession(options: {
   email?: string;
-  successUrl: string;
-  cancelUrl: string;
-}): Promise<{ url: string; sessionId?: string; mockKey?: string }> {
-  if (!stripe) {
-    // Development fallback if Stripe API keys are not yet configured in .env
-    const mockKey = generateLicenseKey();
-    const id = crypto.randomUUID();
-    const email = options.email || 'customer@example.com';
-
-    try {
-      // 1. Provision user account if not exists
-      const userId = crypto.randomUUID();
-      await query(
-        `INSERT INTO users (id, email, name)
-         VALUES ($1, $2, $3)
-         ON CONFLICT (email) DO NOTHING`,
-        [userId, email, email.split('@')[0]]
-      );
-
-      // 2. Insert license
-      await query(
-        `INSERT INTO licenses (id, license_key, email, stripe_session_id, status)
-         VALUES ($1, $2, $3, $4, 'active')
-         ON CONFLICT (license_key) DO NOTHING`,
-        [id, mockKey, email, 'mock_session_' + Date.now()]
-      );
-
-      // 3. Send email from tkoresearch.com with license key
-      await sendLicenseKeyEmail(email, mockKey);
-    } catch (e) {
-      console.warn('[Licensing] Could not write mock license to DB (continuing in-memory):', e);
-    }
-
-    const redirectUrl = new URL(options.successUrl);
-    redirectUrl.searchParams.set('session_id', 'mock_session_' + Date.now());
-    redirectUrl.searchParams.set('key', mockKey);
-    redirectUrl.searchParams.set('mock', 'true');
-
-    return {
-      url: redirectUrl.toString(),
-      sessionId: 'mock_session_' + Date.now(),
-      mockKey,
-    };
-  }
-
+  origin: string;
+}): Promise<{ url: string; sessionId: string }> {
+  const { stripe } = stripeSettings();
   const session = await stripe.checkout.sessions.create({
     payment_method_types: ['card'],
     mode: 'payment',
@@ -100,78 +64,60 @@ export async function createCheckoutSession(options: {
           currency: 'usd',
           unit_amount: 1999, // $19.99 USD
           product_data: {
-            name: 'Sidebrief for macOS - Lifetime License',
-            description:
-              'Native macOS dual-audio meeting copilot with instant local transcription, privacy-first encrypted storage, and real-time AI assistance.',
-            images: ['https://sidebrief.app/icon.png'],
+            name: 'Sidebrief for macOS license',
+            description: 'Meeting notes, transcription and live help for macOS.',
           },
         },
         quantity: 1,
       },
     ],
-    success_url: `${options.successUrl}?session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: options.cancelUrl,
+    success_url: `${options.origin}/success?session_id={CHECKOUT_SESSION_ID}`,
+    cancel_url: `${options.origin}/#pricing`,
   });
-
-  return {
-    url: session.url || options.successUrl,
-    sessionId: session.id,
-  };
+  if (!session.url) throw new Error(`Stripe returned no address for checkout ${session.id}`);
+  return { url: session.url, sessionId: session.id };
 }
 
 /**
- * Handles Stripe webhook completion event, registers the license key,
- * auto-provisions the user account, and sends the license email via tkoresearch.com.
+ * Issues one licence for each paid checkout and emails it. Stripe repeats an event until it gets
+ * a success, so the licence's id comes from the checkout, and a failed email is tried again.
  */
-export async function handleStripeWebhook(
-  rawBody: string | Buffer,
-  sigHeader: string
-): Promise<{ success: boolean; licenseKey?: string; email?: string }> {
+export async function handleStripeWebhook(rawBody: string, signature: string): Promise<void> {
+  const { stripe, webhookSecret } = stripeSettings();
   let event: Stripe.Event;
-
-  if (stripe && stripeWebhookSecret) {
-    event = stripe.webhooks.constructEvent(rawBody, sigHeader, stripeWebhookSecret);
-  } else {
-    try {
-      event = typeof rawBody === 'string' ? JSON.parse(rawBody) : JSON.parse(rawBody.toString('utf8'));
-    } catch {
-      throw new Error('Invalid webhook payload format');
-    }
+  try {
+    event = stripe.webhooks.constructEvent(rawBody, signature, webhookSecret);
+  } catch {
+    throw new InvalidInput('The webhook signature is not valid');
   }
-
-  if (event.type === 'checkout.session.completed') {
-    const session = event.data.object as Stripe.Checkout.Session;
-    const email = session.customer_details?.email || session.customer_email || 'unknown@example.com';
-    const sessionId = session.id;
-    const customerId = (session.customer as string) || null;
-
-    const licenseKey = generateLicenseKey();
-    const id = crypto.randomUUID();
-    const userId = crypto.randomUUID();
-
-    // 1. Auto-provision user account
-    await query(
-      `INSERT INTO users (id, email, name)
-       VALUES ($1, $2, $3)
-       ON CONFLICT (email) DO NOTHING`,
-      [userId, email, session.customer_details?.name || email.split('@')[0]]
-    );
-
-    // 2. Insert license
-    await query(
-      `INSERT INTO licenses (id, license_key, email, stripe_session_id, stripe_customer_id, status)
-       VALUES ($1, $2, $3, $4, $5, 'active')
-       ON CONFLICT (license_key) DO NOTHING`,
-      [id, licenseKey, email, sessionId, customerId]
-    );
-
-    // 3. Send email from tkoresearch.com
-    await sendLicenseKeyEmail(email, licenseKey);
-
-    return { success: true, licenseKey, email };
+  if (event.type !== 'checkout.session.completed' && event.type !== 'checkout.session.async_payment_succeeded') {
+    return;
   }
+  const session = event.data.object;
+  if (session.payment_status === 'unpaid') return;
 
-  return { success: true };
+  const email = session.customer_details?.email ?? session.customer_email;
+  if (!email) throw new Error(`Paid checkout ${session.id} has no email address`);
+  const customerId = typeof session.customer === 'string' ? session.customer : (session.customer?.id ?? null);
+
+  await query(
+    `INSERT INTO users (id, email, name) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING`,
+    [crypto.randomUUID(), email, session.customer_details?.name || email.split('@')[0]]
+  );
+  const licenseId = `stripe:${session.id}`;
+  await query(
+    `INSERT INTO licenses (id, license_key, email, stripe_session_id, stripe_customer_id, status)
+     VALUES ($1, $2, $3, $4, $5, 'active')
+     ON CONFLICT (id) DO NOTHING`,
+    [licenseId, generateLicenseKey(), email, session.id, customerId]
+  );
+  const [waiting] = await query<{ license_key: string }>(
+    `SELECT license_key FROM licenses WHERE id = $1 AND emailed_at IS NULL`,
+    [licenseId]
+  );
+  if (!waiting) return;
+  await sendLicenseKeyEmail(email, waiting.license_key);
+  await query(`UPDATE licenses SET emailed_at = NOW() WHERE id = $1`, [licenseId]);
 }
 
 /**
@@ -180,11 +126,10 @@ export async function handleStripeWebhook(
  */
 export async function activateLicense(options: {
   licenseKey: string;
-  hardwareUuid: string;
+  hardwareUuid?: string;
   machineName?: string;
   ipAddress?: string;
   userAgent?: string;
-  email?: string;
 }): Promise<{ valid: boolean; email?: string; message: string; activatedAt?: string }> {
   const cleanKey = options.licenseKey.trim().toUpperCase();
   if (!cleanKey) {
@@ -309,34 +254,22 @@ export async function validateLicense(options: {
 }
 
 /**
- * Handles user account login / key recovery by sending a magic link email.
+ * Emails a person their licence key. The answer is the same whether or not they have one,
+ * so nobody can use it to find out who bought Sidebrief.
  */
-export async function requestMagicLink(email: string): Promise<{ success: boolean; count: number; message: string }> {
-  const cleanEmail = email.trim().toLowerCase();
-  if (!cleanEmail || !cleanEmail.includes('@')) {
-    return { success: false, count: 0, message: 'Invalid email address.' };
-  }
+export async function requestMagicLink(address: string): Promise<{ success: boolean; message: string }> {
+  const email = address.trim().toLowerCase();
+  if (!email.includes('@')) throw new InvalidInput('email must be an email address');
 
-  const rows = await query<LicenseRecord>(
-    `SELECT * FROM licenses WHERE LOWER(email) = $1 AND status = 'active' ORDER BY created_at DESC`,
-    [cleanEmail]
+  const [license] = await query<LicenseRecord>(
+    `SELECT * FROM licenses WHERE LOWER(email) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
+    [email]
   );
-
-  if (!rows || rows.length === 0) {
-    // If no license found, inform the user
-    return {
-      success: true,
-      count: 0,
-      message: 'If an active license exists for this email, an activation link has been sent.',
-    };
+  if (license) {
+    // Not awaited: a slower answer, or an error, would also reveal that the licence exists.
+    sendLicenseKeyEmail(license.email, license.license_key).catch((error) =>
+      console.error('A licence email could not be sent:', error)
+    );
   }
-
-  const primaryLicense = rows[0];
-  await sendLicenseKeyEmail(cleanEmail, primaryLicense.license_key);
-
-  return {
-    success: true,
-    count: rows.length,
-    message: `We sent your license key and instant activation link to ${cleanEmail}. Check your inbox!`,
-  };
+  return { success: true, message: 'If this address has a licence, we are sending the key to it.' };
 }

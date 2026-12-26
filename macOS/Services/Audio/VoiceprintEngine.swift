@@ -232,7 +232,7 @@ public enum VoiceprintEngine {
             var currentStart = 0
             while currentStart + targetSampleCount <= totalSamples {
                 var sumSq: Double = 0
-                for i in 0..<min(2000, targetSampleCount) {
+                for i in stride(from: 0, to: targetSampleCount, by: 8) {
                     let s = Double(int16Ptr[currentStart + i])
                     sumSq += s * s
                 }
@@ -316,86 +316,73 @@ public enum VoiceprintEngine {
         return (pitchHz, Double(maxR))
     }
 
-    private static func computeSubBandEnergies(_ samples: [Float], sampleRate: Double) -> [Double] {
-        // Simple 5-band energy filter:
-        // Band 0: 80 - 250 Hz
-        // Band 1: 250 - 800 Hz
-        // Band 2: 800 - 2200 Hz
-        // Band 3: 2200 - 4500 Hz
-        // Band 4: 4500 - 8000 Hz
-        let n = samples.count
-        let fftSize = 1024
-        guard n >= fftSize else { return [0.2, 0.2, 0.2, 0.2, 0.2] }
+    private static let windowSize = 1_024
+    private static let cosines = (0..<windowSize).map { cos(2 * Float.pi * Float($0) / Float(windowSize)) }
+    private static let sines = (0..<windowSize).map { sin(2 * Float.pi * Float($0) / Float(windowSize)) }
 
-        var bandEnergies = [0.0, 0.0, 0.0, 0.0, 0.0]
-        let binHz = sampleRate / Double(fftSize)
+    /// Starts of up to eight windows with speech, spread over the whole clip. One window at the start
+    /// often holds only silence or a breath, which made two clips of the same voice look different.
+    private static func voicedWindows(in samples: [Float]) -> [Int] {
+        let lastStart = samples.count - windowSize
+        guard lastStart > 0 else { return [0] }
+        let candidates = min(16, max(2, samples.count / (windowSize / 2)))
+        let voiced = (0..<candidates)
+            .map { $0 * lastStart / (candidates - 1) }
+            .filter { start in
+                let energy = samples[start..<(start + windowSize)].reduce(Float(0)) { $0 + $1 * $1 }
+                return (energy / Float(windowSize)).squareRoot() > 0.005
+            }
+        guard voiced.count > 8 else { return voiced.isEmpty ? [0] : voiced }
+        return (0..<8).map { voiced[$0 * (voiced.count - 1) / 7] }
+    }
 
-        // Analyze first 1024 samples
-        var window = Array(samples[0..<fftSize])
-        // Apply Hann window
-        var hannWindow = [Float](repeating: 0, count: fftSize)
-        vDSP_hann_window(&hannWindow, vDSP_Length(fftSize), Int32(vDSP_HANN_NORM))
-        vDSP_vmul(window, 1, hannWindow, 1, &window, 1, vDSP_Length(fftSize))
-
-        // Discrete real-to-magnitude estimate
-        for bin in 1..<(fftSize / 2) {
-            let freq = Double(bin) * binHz
+    /// The strength of each frequency in one window, for bins 1 to 511.
+    private static func magnitudes(_ window: [Float]) -> [Double] {
+        (1..<(windowSize / 2)).map { bin in
             var real: Float = 0
             var imag: Float = 0
-            let angleStep = 2.0 * Float.pi * Float(bin) / Float(fftSize)
-            for i in 0..<fftSize {
-                let angle = angleStep * Float(i)
-                real += window[i] * cos(angle)
-                imag -= window[i] * sin(angle)
+            for i in 0..<windowSize {
+                let angle = (bin * i) % windowSize
+                real += window[i] * cosines[angle]
+                imag -= window[i] * sines[angle]
             }
-            let magSq = Double(real * real + imag * imag)
-
-            if freq >= 80 && freq < 250 {
-                bandEnergies[0] += magSq
-            } else if freq >= 250 && freq < 800 {
-                bandEnergies[1] += magSq
-            } else if freq >= 800 && freq < 2200 {
-                bandEnergies[2] += magSq
-            } else if freq >= 2200 && freq < 4500 {
-                bandEnergies[3] += magSq
-            } else if freq >= 4500 && freq < 8000 {
-                bandEnergies[4] += magSq
-            }
-        }
-
-        let totalEnergy = bandEnergies.reduce(0.0, +)
-        if totalEnergy > 1e-6 {
-            return bandEnergies.map { $0 / totalEnergy }
-        } else {
-            return [0.2, 0.2, 0.2, 0.2, 0.2]
+            return Double(sqrt(real * real + imag * imag))
         }
     }
 
-    private static func computeSpectralCentroid(_ samples: [Float], sampleRate: Double) -> Double {
-        let fftSize = 1024
-        guard samples.count >= fftSize else { return 1500.0 }
-        let binHz = sampleRate / Double(fftSize)
+    /// How the energy is divided over five frequency bands between 80 and 8,000 Hz.
+    private static func computeSubBandEnergies(_ samples: [Float], sampleRate: Double) -> [Double] {
+        let even = [Double](repeating: 0.2, count: 5)
+        guard samples.count >= windowSize else { return even }
+        let bands: [Range<Double>] = [80..<250, 250..<800, 800..<2_200, 2_200..<4_500, 4_500..<8_000]
+        var hann = [Float](repeating: 0, count: windowSize)
+        vDSP_hann_window(&hann, vDSP_Length(windowSize), Int32(vDSP_HANN_NORM))
 
-        var weightedSum: Double = 0
-        var totalMag: Double = 0
-        let window = Array(samples[0..<fftSize])
-
-        for bin in 1..<(fftSize / 2) {
-            let freq = Double(bin) * binHz
-            var real: Float = 0
-            var imag: Float = 0
-            let angleStep = 2.0 * Float.pi * Float(bin) / Float(fftSize)
-            for i in 0..<fftSize {
-                let angle = angleStep * Float(i)
-                real += window[i] * cos(angle)
-                imag -= window[i] * sin(angle)
+        var energies = [Double](repeating: 0, count: 5)
+        for start in voicedWindows(in: samples) {
+            let window = zip(samples[start..<(start + windowSize)], hann).map { $0 * $1 }
+            for (index, magnitude) in magnitudes(window).enumerated() {
+                let frequency = Double(index + 1) * sampleRate / Double(windowSize)
+                if let band = bands.firstIndex(where: { $0.contains(frequency) }) {
+                    energies[band] += magnitude * magnitude
+                }
             }
-            let mag = Double(sqrt(real * real + imag * imag))
-            weightedSum += freq * mag
-            totalMag += mag
         }
+        let total = energies.reduce(0, +)
+        return total > 1e-6 ? energies.map { $0 / total } : even
+    }
 
-        return totalMag > 1e-4 ? (weightedSum / totalMag) : 1500.0
+    private static func computeSpectralCentroid(_ samples: [Float], sampleRate: Double) -> Double {
+        guard samples.count >= windowSize else { return 1500.0 }
+        var weightedSum: Double = 0
+        var total: Double = 0
+        for start in voicedWindows(in: samples) {
+            for (index, magnitude) in magnitudes(Array(samples[start..<(start + windowSize)])).enumerated() {
+                weightedSum += Double(index + 1) * sampleRate / Double(windowSize) * magnitude
+                total += magnitude
+            }
+        }
+        return total > 1e-4 ? weightedSum / total : 1500.0
     }
 
     private static func computeZeroCrossingRate(_ samples: [Float]) -> Double {

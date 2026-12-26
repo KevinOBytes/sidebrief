@@ -2,569 +2,100 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sidebrief — The Open-Source Native macOS Meeting Copilot</title>
-  <meta name="description" content="Sidebrief is an open-source native macOS meeting copilot with zero-latency ScreenCaptureKit dual-audio capture, on-device Apple Neural Engine & Groq Whisper STT, and frontier Claude 3.7 & GPT-4o intelligence.">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sidebrief: help while you are in the meeting</title>
+  <meta name="description" content="A Mac app that records your meetings, writes down who says what, translates it and suggests what to say. No bot joins the call.">
   <link rel="canonical" href="https://sidebrief.tkoresearch.com/">
-  
-  <!-- OpenGraph / Social -->
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://sidebrief.tkoresearch.com/">
-  <meta property="og:title" content="Sidebrief — The Open-Source Native macOS Meeting Copilot">
-  <meta property="og:description" content="Zero-latency ScreenCaptureKit dual audio loopback, on-device Neural Engine & Groq Whisper STT, and frontier LLM guidance. 100% Free & Open Source.">
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="Sidebrief — The Open-Source Native macOS Meeting Copilot">
-  <meta name="twitter:description" content="Zero-latency ScreenCaptureKit dual audio loopback, on-device Neural Engine & Groq Whisper STT, and frontier LLM guidance. 100% Free & Open Source.">
-
+  <meta property="og:title" content="Sidebrief: help while you are in the meeting">
+  <meta property="og:description" content="A Mac app that records your meetings, writes down who says what, translates it and suggests what to say.">
   <link rel="stylesheet" href="/style.css">
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎙️</text></svg>">
 </head>
-<body class="parallax-container">
-
-  <!-- Parallax Background Glow Orbs -->
-  <div class="parallax-orb-1 parallax-layer-back"></div>
-  <div class="parallax-orb-2 parallax-layer-mid"></div>
-
-  <!-- Top Sticky Navigation -->
-  <header>
-    <div class="container nav-wrapper">
-      <a href="/" class="logo">
-        <div class="logo-icon">SB</div>
-        <span>Sidebrief</span>
-      </a>
-      <ul class="nav-links">
-        <li><a href="#features">Features</a></li>
-        <li><a href="#architecture">Architecture</a></li>
-        <li><a href="#docs">Quick Start</a></li>
-        <li><a href="#oss">Open Source</a></li>
-        <li><a href="#faq">FAQ</a></li>
-      </ul>
-      <div class="nav-cta">
-        <a href="https://github.com/KevinOBytes/sidebrief" target="_blank" rel="noopener noreferrer" class="btn btn-github">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-          Star on GitHub
-        </a>
-        <a href="/download" class="btn btn-primary">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download .dmg
-        </a>
-      </div>
+<body>
+  <header class="bar">
+    <div class="wrap">
+      <a class="name" href="/">Sidebrief</a>
+      <nav>
+        <a href="#features">Features</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#start">Get started</a>
+        <a href="https://github.com/KevinOBytes/sidebrief">Source code</a>
+      </nav>
     </div>
   </header>
 
-  <!-- Hero Section with Parallax -->
-  <section class="hero wrapper" id="hero">
-    <div class="container">
-      <div class="hero-badge">
-        <span><span class="pulse-dot"></span> 100% Free &amp; Open Source • Universal macOS Sonoma &amp; Sequoia (Apple Silicon &amp; Intel)</span>
-      </div>
-      <h1>
-        The Open-Source Native macOS<br>
-        <span class="gradient-text">Meeting Copilot</span>
-      </h1>
-      <p class="hero-subtitle">
-        Zero-latency dual audio capture via ScreenCaptureKit loopback. Sub-150ms speech-to-text with on-device Apple Speech or Groq Whisper. Real-time strategic recommendations with verified alternatives. 100% private, local-first, zero subscriptions.
+  <main>
+    <section class="hero wrap">
+      <h1>Know what to say while the meeting is still going</h1>
+      <p class="lead">Sidebrief listens on your Mac, writes down who says what, translates it, and suggests an answer from your own notes. No bot joins the call.</p>
+      <p class="actions">
+        <a class="button" href="/download">Download for Mac</a>
+        <a href="https://github.com/KevinOBytes/sidebrief">Build it yourself</a>
       </p>
+      <p class="note">Needs macOS 15 or later. The app is free. The AI and transcription services you choose may charge you.</p>
 
-      <div class="hero-actions">
-        <a href="/download" class="btn btn-primary btn-lg">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-          Download for macOS (Universal .dmg)
-        </a>
-        <a href="https://github.com/KevinOBytes/sidebrief" target="_blank" rel="noopener noreferrer" class="btn btn-github btn-lg">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-          View Source on GitHub
-        </a>
-      </div>
-
-      <!-- Quick Install Box -->
-      <div>
-        <div class="terminal-box">
-          <span>$</span>
-          <code id="brewCmd">brew install --cask sidebrief</code>
-          <button class="terminal-copy-btn" onclick="copyTerminalCmd()">Copy</button>
+      <figure class="app">
+        <div class="app-pane">
+          <p class="who you">You</p>
+          <p>Thanks for joining. Let's go through what is left for the release.</p>
+          <p class="who lena">Lena</p>
+          <p>Können wir das auch auf Deutsch anbieten?</p>
+          <p class="translated">Can we also offer this in German?</p>
+          <p class="who lena">Lena</p>
+          <p>When does the export button ship?</p>
         </div>
-      </div>
-      <p class="hero-meta">Requires macOS 14.0 Sonoma or later • No Kernel Extensions • Bot-Free Native Loopback</p>
-
-      <!-- Stats Metric Bar -->
-      <div class="stats-bar">
-        <div class="stat-item">
-          <h4>&lt;15ms</h4>
-          <p>Loopback Latency</p>
+        <div class="app-pane help">
+          <p class="quiet">When the export button ships</p>
+          <p class="answer">It ships on Friday. The Safari fix is merged, and Priya runs the last checks tomorrow.</p>
+          <p class="quiet">Ask first</p>
+          <p>Friday works if we leave the PDF option for the next release. Is that acceptable?</p>
+          <p class="quiet">From your memory: Releases, MEMORY.md</p>
         </div>
-        <div class="stat-item">
-          <h4>256-bit</h4>
-          <p>AES-GCM Keychain</p>
-        </div>
-        <div class="stat-item">
-          <h4>Claude 3.7 &amp; GPT-4o</h4>
-          <p>Frontier Intelligence</p>
-        </div>
-        <div class="stat-item">
-          <h4>100% Free</h4>
-          <p>Open Source (Apache/MIT)</p>
-        </div>
-      </div>
+        <figcaption>An example of the live screen: the transcript with a translation, and a suggested answer with its source.</figcaption>
+      </figure>
+    </section>
 
-      <!-- Native AppKit Floating Assistant Mockup -->
-      <div class="mockup-preview parallax-layer-mid" id="architecture">
-        <div class="mockup-header">
-          <div class="traffic-dots">
-            <div class="dot dot-red"></div>
-            <div class="dot dot-yellow"></div>
-            <div class="dot dot-green"></div>
-          </div>
-          <div class="mockup-title">Sidebrief Copilot — Work Space (Live Architecture Review)</div>
-        </div>
-        <div class="mockup-body">
-          <div class="mockup-meters">
-            <div class="meter-box">
-              <div class="meter-label">
-                <span>Microphone (Built-in)</span>
-                <span>-18.4 dB</span>
-              </div>
-              <div class="meter-bar">
-                <div class="meter-fill" style="width: 72%;"></div>
-              </div>
-            </div>
-            <div class="meter-box">
-              <div class="meter-label">
-                <span>System Audio (ScreenCaptureKit Loopback)</span>
-                <span>-12.1 dB</span>
-              </div>
-              <div class="meter-bar">
-                <div class="meter-fill" style="width: 84%; background: linear-gradient(90deg, #10b981, #6366f1);"></div>
-              </div>
-            </div>
-          </div>
+    <section id="features" class="wrap">
+      <h2>What it does</h2>
+      <dl class="features">
+        <div><dt>Writes down both sides</dt><dd>Your microphone and the Mac's sound are two separate recordings, so your words and theirs don't mix. Use Apple's free recognition, ElevenLabs or Whisper.</dd></div>
+        <div><dt>Suggests what to say</dt><dd>Suggestions appear when someone asks a question. Quotes are checked against the transcript or your notes, and quotes that can't be found are dropped.</dd></div>
+        <div><dt>Translates as people talk</dt><dd>The translation stands under each line, so you can follow a meeting in another language.</dd></div>
+        <div><dt>Uses your notes and AI sessions</dt><dd>Connect Markdown notes, Claude sessions, a ChatGPT export, Hermes or your own Honcho server. You decide which kinds of meetings may use each one.</dd></div>
+        <div><dt>Learns voices you name</dt><dd>Name a speaker once, and Sidebrief suggests that name next time. The match is a guess, and voices are compared only on your Mac.</dd></div>
+        <div><dt>Sums it up afterwards</dt><dd>You get decisions, actions and a follow-up email, linked to the moment in the recording. Search and export everything.</dd></div>
+      </dl>
+    </section>
 
-          <div class="card-preview">
-            <span class="card-badge">⚡ Strategic Recommendation (8s cadence)</span>
-            <div class="card-text">
-              "Affirm ScreenCaptureKit loopback dual-track separation and stage the Active Channel VAD commit strategy behind an immediate canary build."
-            </div>
-            <div class="card-alternatives">
-              <div class="alt-item">
-                <strong>Alternative 1: Staged Pilot</strong>
-                Deploy VAD commit strategy to compiler engineers first to verify chunk boundaries under heavy CPU load.
-              </div>
-              <div class="alt-item">
-                <strong>Alternative 2: Zero-Trust Fallback</strong>
-                Keep local encrypted SQLite queue active with fallback to Whisper local CoreML if network drops.
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
+    <section id="privacy" class="wrap">
+      <h2>What leaves your Mac</h2>
+      <ul>
+        <li>Recordings are encrypted and stay on your Mac. Audio is sent out only when you choose ElevenLabs or Whisper for the transcript.</li>
+        <li>For suggestions, recent transcript text and matching passages from your notes go to the AI service you choose. You can use a model that runs on your own Mac.</li>
+        <li>Your keys for these services are kept in the Mac's Keychain.</li>
+        <li>Transcripts and summaries are stored on your Mac without their own encryption. Turn on FileVault to protect them.</li>
+      </ul>
+      <p>Tell people that you are recording. Many places require their consent.</p>
+    </section>
 
-  <!-- Features Section -->
-  <section class="features" id="features">
-    <div class="container">
-      <div class="section-header">
-        <h2>Engineered for High-Stakes Meetings</h2>
-        <p>A native macOS utility built with AppKit &amp; SwiftUI for engineers, founders, and executives who refuse bots.</p>
-      </div>
-
-      <div class="feature-grid">
-        <div class="feature-card">
-          <div class="feature-icon">🎙️</div>
-          <h3>Dual-Audio Loopback</h3>
-          <p>Captures your microphone and macOS system audio as independent PCM streams via ScreenCaptureKit. Zero virtual audio kexts, zero audio delay, and no meeting bots.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">⚡</div>
-          <h3>Active Channel VAD Router</h3>
-          <p>Real-time RMS energy analysis with 350ms speech hangover cleanly isolates active speakers. Auto-commits turns when conversation alternates between You and Remote participants.</p>
-        </div>
-
-        <div class="feature-card" id="stt">
-          <div class="feature-icon">🧠</div>
-          <h3>Hybrid STT: Free On-Device or Cloud</h3>
-          <p>Run completely free and offline with Apple Neural Engine STT, or auto-detect Groq keys for sub-150ms Whisper Large v3 Turbo, or ElevenLabs Scribe v2.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">🤖</div>
-          <h3>Frontier &amp; Local LLMs</h3>
-          <p>Seamlessly connect OpenRouter, Anthropic (Claude 3.7 Sonnet), OpenAI (GPT-4o), DeepSeek R1, Groq (Llama 3.3 70B), or run locally with Ollama / LM Studio.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">🔒</div>
-          <h3>Zero-Plaintext Security Invariant</h3>
-          <p>Audio chunks are encrypted in-memory with AES-GCM 256-bit before disk commit. Meeting keys reside exclusively in macOS Keychain. Local SQLite first.</p>
-        </div>
-
-        <div class="feature-card">
-          <div class="feature-icon">🩺</div>
-          <h3>Diagnostics &amp; Global Hotkey</h3>
-          <p>Instant summon HUD via <strong>⌃⌥Space</strong>. Built-in VU meters, 440/880Hz audio calibration tones, 5-second listen tests, and loopback health checks in Settings.</p>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Documentation Hub -->
-  <section class="docs-hub" id="docs">
-    <div class="container">
-      <div class="section-header">
-        <h2>Documentation &amp; Specifications</h2>
-        <p>Deep-dive architecture, security guarantees, and quick start instructions.</p>
-      </div>
-
-      <div class="docs-grid">
-        <ul class="docs-nav">
-          <li><button class="docs-tab-btn active" onclick="switchDocTab(0)">Quick Start Guide</button></li>
-          <li><button class="docs-tab-btn" onclick="switchDocTab(1)">Audio Pipeline Spec</button></li>
-          <li><button class="docs-tab-btn" onclick="switchDocTab(2)">Keychain &amp; Encryption</button></li>
-          <li><button class="docs-tab-btn" onclick="switchDocTab(3)">Build from Source</button></li>
-        </ul>
-
-        <div class="docs-content">
-          <!-- Pane 1: Quick Start -->
-          <div class="docs-pane active" id="docPane0">
-            <h3>Quick Start Guide</h3>
-            <p>Get up and running with Sidebrief on your Mac in under 2 minutes:</p>
-            <div class="code-snippet">
-# 1. Download and open Sidebrief.dmg
-# 2. Drag Sidebrief.app to /Applications
-# 3. Launch Sidebrief and grant ScreenCaptureKit + Mic permissions
-# 4. Press ⌃⌥Space (Control + Option + Space) to summon copilot
-            </div>
-            <p>Sidebrief sits in your menu bar. Choose between free on-device Apple Speech STT or fast Groq Whisper in <strong>Settings &rarr; AI Providers</strong>.</p>
-          </div>
-
-          <!-- Pane 2: Audio Pipeline -->
-          <div class="docs-pane" id="docPane1">
-            <h3>Audio Pipeline Specifications</h3>
-            <p>Sidebrief avoids virtual audio cable drivers by utilizing modern ScreenCaptureKit loopback:</p>
-            <div class="code-snippet">
-Audio Sources:
-  • Local Mic: AVFoundation AVAudioEngine (16-bit LPCM, 48kHz mono)
-  • System Audio: ScreenCaptureKit SCStream (16-bit LPCM, 48kHz stereo)
-Processing:
-  • Bounded circular lock-free queue (sub-15ms handoff)
-  • Active Channel VAD Router (350ms hangover, automatic turn commit)
-  • STT: Apple Neural Engine (On-Device) or Groq Whisper Large v3 (~150ms)
-            </div>
-            <p>System audio and microphone streams are tracked separately with individual timestamps and stream epochs.</p>
-          </div>
-
-          <!-- Pane 3: Keychain & Security -->
-          <div class="docs-pane" id="docPane2">
-            <h3>Zero-Plaintext Security Invariants</h3>
-            <p>Every spoken word and meeting artifact is treated as confidential:</p>
-            <div class="code-snippet">
-Key Management:
-  • Every meeting generates a unique 256-bit AES-GCM symmetric key
-  • Keys are committed strictly to macOS Keychain (kSecClassGenericPassword)
-  • Audio chunks are encrypted in-memory before disk commit
-  • Local SQLite database is primary source of truth; zero cloud raw blobs
-            </div>
-            <p>Offline guarantee: Network unreachability or provider latency never interrupts ongoing local audio recording.</p>
-          </div>
-
-          <!-- Pane 4: Build from Source -->
-          <div class="docs-pane" id="docPane3">
-            <h3>Build from Source</h3>
-            <p>Sidebrief is built with Swift Package Manager and standard Xcode tools:</p>
-            <div class="code-snippet">
-# Clone the repository
-git clone https://github.com/KevinOBytes/sidebrief.git
+    <section id="start" class="wrap">
+      <h2>Get started</h2>
+      <p>Open Sidebrief and allow the microphone, and screen recording for the sound of the call. Add a key for an AI service in Settings if you want suggestions, translation and summaries. Then choose Start recording.</p>
+      <p>To build it from the source code, you need Swift 6:</p>
+      <pre><code>git clone https://github.com/KevinOBytes/sidebrief.git
 cd sidebrief
-
-# Run test suite (43 unit tests)
 swift test
+./scripts/package_app.sh</code></pre>
+    </section>
+  </main>
 
-# Build release bundle & DMG installer
-./scripts/build_dmg.sh
-            </div>
-            <p>The resulting app bundle will be installed to <code>/Applications/Sidebrief.app</code> with persistent code signing for TCC permissions.</p>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Open Source & Community Section -->
-  <section class="pricing" id="oss">
-    <div class="container">
-      <div class="section-header">
-        <h2>100% Free &amp; Open Source</h2>
-        <p>No paywalls. No subscriptions. No lock-in. Your meetings belong to you.</p>
-      </div>
-
-      <div class="oss-cards-grid">
-        <!-- Card 1: Community Edition -->
-        <div class="oss-card featured">
-          <div class="pricing-badge" style="background: var(--accent-gradient); color: #fff; padding: 4px 12px; border-radius: 20px; font-size: 0.8rem; font-weight: 700; width: fit-content; margin-bottom: 12px;">Community Edition</div>
-          <h3>Sidebrief for macOS</h3>
-          <div class="price">$0</div>
-          <div class="price-period">Free forever • Open Source (Apache/MIT)</div>
-
-          <ul class="pricing-features">
-            <li><span>✓</span> Full native macOS client with floating AppKit copilot</li>
-            <li><span>✓</span> Dual-audio capture (ScreenCaptureKit loopback + mic)</li>
-            <li><span>✓</span> Active Channel VAD Router with turn auto-commit</li>
-            <li><span>✓</span> Free on-device Apple Speech Neural Engine STT</li>
-            <li><span>✓</span> Bring Your Own Key (OpenRouter, Groq, Claude 3.7, GPT-4o, Ollama)</li>
-            <li><span>✓</span> 256-bit AES-GCM Keychain encrypted local SQLite storage</li>
-            <li><span>✓</span> Global HUD summon hotkey (⌃⌥Space)</li>
-            <li><span>✓</span> Universal binary for Apple Silicon (M1–M4) &amp; Intel</li>
-          </ul>
-
-          <div style="margin-top: auto; display: flex; flex-direction: column; gap: 12px;">
-            <a href="/download" class="btn btn-primary btn-lg" style="width: 100%;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-              Download Sidebrief.dmg
-            </a>
-            <a href="https://github.com/KevinOBytes/sidebrief" target="_blank" rel="noopener noreferrer" class="btn btn-github" style="width: 100%;">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z"/></svg>
-              Star &amp; Fork on GitHub
-            </a>
-          </div>
-        </div>
-
-        <!-- Card 2: Developer & Contributor -->
-        <div class="oss-card">
-          <div class="pricing-badge" style="background: rgba(255, 255, 255, 0.1); color: var(--text-primary); padding: 4px 12px; border-radius: 20px; font-size: 0.8rem; font-weight: 700; width: fit-content; margin-bottom: 12px;">Contributors &amp; Teams</div>
-          <h3>Developer Hub</h3>
-          <div class="price" style="font-size: 2.8rem; margin: 16px 0 6px;">Open Code</div>
-          <div class="price-period">Contribute PRs, connectors &amp; extensions</div>
-
-          <ul class="pricing-features">
-            <li><span>✓</span> Inspect every line of audio processing &amp; cryptography</li>
-            <li><span>✓</span> Add custom connectors (Gmail, Google Drive, Slack, GitHub)</li>
-            <li><span>✓</span> Deploy internal self-hosted Neon PostgreSQL sync clusters</li>
-            <li><span>✓</span> Build custom contextual prompts &amp; domain personas</li>
-            <li><span>✓</span> File feature requests, issue reports, and RFC proposals</li>
-            <li><span>✓</span> Sponsor core maintenance and development sprints</li>
-          </ul>
-
-          <div style="margin-top: auto; display: flex; flex-direction: column; gap: 12px;">
-            <a href="https://github.com/KevinOBytes/sidebrief/issues" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-lg" style="width: 100%;">
-              Open GitHub Issues
-            </a>
-            <a href="https://github.com/KevinOBytes/sidebrief/blob/main/docs/DESIGN.md" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="width: 100%;">
-              Read Design &amp; Architecture RFC
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- FAQ Section -->
-  <section class="faq-section" id="faq">
-    <div class="container">
-      <div class="section-header">
-        <h2>Frequently Asked Questions</h2>
-        <p>Everything you need to know about Sidebrief.</p>
-      </div>
-
-      <div class="faq-list">
-        <div class="faq-item open">
-          <button class="faq-question" onclick="toggleFaq(this)">
-            <span>Does Sidebrief invite a bot attendee or require screen sharing?</span>
-            <span>−</span>
-          </button>
-          <div class="faq-answer">
-            No. Sidebrief operates entirely on your local machine using Apple's ScreenCaptureKit audio-only loopback framework. No external bot joins your Zoom, Teams, or Google Meet room, and attendees never see recording notifications or bot avatars.
-          </div>
-        </div>
-
-        <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
-            <span>Can I run Sidebrief completely offline for $0/month?</span>
-            <span>+</span>
-          </button>
-          <div class="faq-answer">
-            Yes! In Settings &rarr; AI Providers, set Speech-to-Text to Apple Speech (which runs on your Mac's Apple Neural Engine for free) and connect your local Ollama or LM Studio instance for AI assistance. Zero cloud API calls and zero subscription fees.
-          </div>
-        </div>
-
-        <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
-            <span>How does the Active Channel VAD Router fix previous STT issues?</span>
-            <span>+</span>
-          </button>
-          <div class="faq-answer">
-            Previous versions alternated raw 42ms buffers from both microphone and system audio into a single stream, creating acoustic comb filtering and silence fragmentation. The new Active Channel VAD Router uses real-time RMS energy detection with 350ms speech hangover to route only the active speaking channel, auto-committing turns when speakers alternate.
-          </div>
-        </div>
-
-        <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
-            <span>Can I use my own API keys (BYOK)?</span>
-            <span>+</span>
-          </button>
-          <div class="faq-answer">
-            Yes. Sidebrief has native BYOK support for OpenRouter, Anthropic, OpenAI, ElevenLabs, and Groq. Entering a Groq API key (starts with <code>gsk_</code>) automatically enables sub-150ms Whisper Large v3 Turbo transcription.
-          </div>
-        </div>
-
-        <div class="faq-item">
-          <button class="faq-question" onclick="toggleFaq(this)">
-            <span>What happens if my network drops during a meeting?</span>
-            <span>+</span>
-          </button>
-          <div class="faq-answer">
-            Recording and local encryption never stop. Sidebrief commits authenticated 256-bit AES-GCM chunks directly to your local encrypted SQLite vault. Background tasks and optional cloud sync queue into a durable local outbox without dropping audio frames.
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Community & Support Section -->
-  <section class="support-section" id="support">
-    <div class="container">
-      <div class="section-header">
-        <h2>Community &amp; Contact</h2>
-        <p>Built with care by TKO Research Labs. Open for contributions and feedback.</p>
-      </div>
-
-      <div class="support-grid">
-        <!-- Card 1: GitHub Community -->
-        <div class="support-card">
-          <div class="feature-icon">🐙</div>
-          <h3>GitHub Discussions &amp; Bugs</h3>
-          <p>Found an edge case with Bluetooth audio switching? Have ideas for new connector integrations? Join the conversation on GitHub.</p>
-          <div style="display: flex; gap: 12px; flex-wrap: wrap;">
-            <a href="https://github.com/KevinOBytes/sidebrief/issues" target="_blank" rel="noopener noreferrer" class="btn btn-primary" style="flex: 1;">
-              File an Issue
-            </a>
-            <a href="https://github.com/KevinOBytes/sidebrief" target="_blank" rel="noopener noreferrer" class="btn btn-secondary" style="flex: 1;">
-              Repository
-            </a>
-          </div>
-        </div>
-
-        <!-- Card 2: Direct Contact -->
-        <div class="support-card">
-          <div class="feature-icon">✉️</div>
-          <h3>Direct Engineering Contact</h3>
-          <p>Have private enterprise inquiries, deployment questions, or security disclosures? Reach out to the author directly:</p>
-          <div style="display: flex; flex-direction: column; gap: 10px;">
-            <a href="mailto:kevin@tkoresearch.com" class="btn btn-secondary" style="justify-content: flex-start;">
-              <span>✉️</span> kevin@tkoresearch.com
-            </a>
-            <a href="https://sidebrief.tkoresearch.com" class="btn btn-secondary" style="justify-content: flex-start;">
-              <span>🌐</span> sidebrief.tkoresearch.com
-            </a>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Footer -->
   <footer>
-    <div class="container">
-      <div class="footer-grid">
-        <div class="footer-col">
-          <div class="logo" style="margin-bottom: 14px;">
-            <div class="logo-icon">SB</div>
-            <span>Sidebrief</span>
-          </div>
-          <p style="font-size: 0.9rem; color: var(--text-muted); line-height: 1.6; max-width: 320px;">
-            The open-source native macOS meeting copilot. Private, zero-latency dual audio capture, live VAD transcription, and frontier LLM guidance.
-          </p>
-          <p style="margin-top: 14px; font-size: 0.85rem; color: var(--text-muted);">
-            Engineered by TKO Research Labs.
-          </p>
-        </div>
-
-        <div class="footer-col">
-          <h5>Product</h5>
-          <ul>
-            <li><a href="#features">Features</a></li>
-            <li><a href="/download">Download DMG</a></li>
-            <li><a href="#oss">Open Source</a></li>
-            <li><a href="https://github.com/KevinOBytes/sidebrief/releases">Release Notes</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h5>Documentation</h5>
-          <ul>
-            <li><a href="#docs">Quick Start</a></li>
-            <li><a href="#docs">Audio Pipeline Spec</a></li>
-            <li><a href="#docs">Keychain Security</a></li>
-            <li><a href="#docs">Build from Source</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h5>Community</h5>
-          <ul>
-            <li><a href="https://github.com/KevinOBytes/sidebrief">GitHub Repository</a></li>
-            <li><a href="https://github.com/KevinOBytes/sidebrief/issues">Issue Tracker</a></li>
-            <li><a href="mailto:kevin@tkoresearch.com">kevin@tkoresearch.com</a></li>
-            <li><a href="#faq">FAQ</a></li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="footer-bottom">
-        <div>© 2026 Sidebrief. Open Source under Apache 2.0 / MIT. Built for macOS 14.0+ Apple Silicon &amp; Intel.</div>
-        <div>
-          <a href="/download" style="color: var(--accent-light); text-decoration: none; margin-right: 16px;">Download Latest DMG</a>
-          <a href="https://github.com/KevinOBytes/sidebrief" style="color: var(--accent-light); text-decoration: none;">GitHub</a>
-        </div>
-      </div>
+    <div class="wrap">
+      <p>Made by TKO Research Labs</p>
+      <p><a href="https://github.com/KevinOBytes/sidebrief/issues">Report a problem</a></p>
+      <p><a href="mailto:kevin@tkoresearch.com">kevin@tkoresearch.com</a></p>
     </div>
   </footer>
-
-  <!-- Client-Side Scripts -->
-  <script>
-    // 1. Copy Terminal Quick Install Command
-    function copyTerminalCmd() {
-      const cmd = document.getElementById('brewCmd').textContent;
-      navigator.clipboard.writeText(cmd).then(() => {
-        const btn = document.querySelector('.terminal-copy-btn');
-        btn.textContent = 'Copied!';
-        btn.style.color = '#10b981';
-        setTimeout(() => {
-          btn.textContent = 'Copy';
-          btn.style.color = '';
-        }, 2000);
-      });
-    }
-
-    // 2. Docs Tab Switcher
-    function switchDocTab(index) {
-      const tabs = document.querySelectorAll('.docs-tab-btn');
-      const panes = document.querySelectorAll('.docs-pane');
-      tabs.forEach((t, i) => t.classList.toggle('active', i === index));
-      panes.forEach((p, i) => p.classList.toggle('active', i === index));
-    }
-
-    // 3. FAQ Accordion Toggle
-    function toggleFaq(button) {
-      const item = button.parentElement;
-      item.classList.toggle('open');
-      const sign = button.querySelector('span:last-child');
-      sign.textContent = item.classList.contains('open') ? '−' : '+';
-    }
-
-    // 4. Progressive Enhancement Parallax Fallback
-    if (!CSS.supports('(animation-timeline: view()) and (animation-range: entry)')) {
-      const orb1 = document.querySelector('.parallax-orb-1');
-      const orb2 = document.querySelector('.parallax-orb-2');
-      const mockup = document.querySelector('.mockup-preview');
-
-      window.addEventListener('scroll', () => {
-        const scrolled = window.scrollY;
-        if (orb1) orb1.style.transform = `translateY(${scrolled * 0.15}px)`;
-        if (orb2) orb2.style.transform = `translateY(${scrolled * 0.08}px)`;
-        if (mockup && scrolled < 800) mockup.style.transform = `translateY(${scrolled * -0.05}px)`;
-      }, { passive: true });
-    }
-  </script>
 </body>
 </html>

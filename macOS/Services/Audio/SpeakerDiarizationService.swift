@@ -91,8 +91,7 @@ public final class SpeakerDiarizationService: @unchecked Sendable {
         isFinal: Bool = true,
         spaceId: String? = nil
     ) -> String {
-        let userName = UserDefaults.standard.string(forKey: "sidebrief_user_name") ?? "You"
-        let finalUserName = userName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "You" : userName
+        let finalUserName = "You"
 
         if isMic {
             if !isFinal {
@@ -211,7 +210,7 @@ public final class SpeakerDiarizationService: @unchecked Sendable {
 
                 let remoteClusters = clusters.filter { $0.assignedLabel != finalUserName && $0.assignedLabel != "You" }
                 let nextIndex = remoteClusters.count + 1
-                return vp.estimatedGender == "Speaker" ? "Speaker \(nextIndex)" : "Speaker \(nextIndex) (\(vp.estimatedGender))"
+                return "Speaker \(nextIndex)"
             }
         }
 
@@ -317,7 +316,7 @@ public final class SpeakerDiarizationService: @unchecked Sendable {
             let remoteClusters = clusters.filter { $0.assignedLabel != finalUserName && $0.assignedLabel != "You" }
             let nextIndex = remoteClusters.count + 1
             let gender = vp.estimatedGender
-            let generatedLabel = (gender == "Speaker") ? "Speaker \(nextIndex)" : "Speaker \(nextIndex) (\(gender))"
+            let generatedLabel = "Speaker \(nextIndex)"
 
             let sampleWav = VoiceprintEngine.createVoicedSampleWav(from: pcmData, sourceSampleRate: sampleRate)
             let newSpeaker = SessionSpeaker(

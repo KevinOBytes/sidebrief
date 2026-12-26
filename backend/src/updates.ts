@@ -9,22 +9,19 @@ export interface UpdateInfo {
   releaseNotes: string;
   minimumOsVersion: string;
   mandatory: boolean;
-  sha256?: string;
 }
 
 export const LATEST_RELEASE = {
-  version: '1.0.1',
-  releaseDate: '2026-09-17',
-  downloadUrl: '/downloads/Sidebrief.dmg',
-  minimumOsVersion: '14.0',
+  version: '1.1.0',
+  releaseDate: '2026-12-24',
+  file: 'Sidebrief.dmg',
+  minimumOsVersion: '15.0',
   mandatory: false,
   releaseNotes: [
-    '• Frontier Model Support: Claude 5 Sonnet & GPT-5.6 Luna Pro via OpenRouter',
-    '• ElevenLabs Scribe v2 streaming STT with real-time VAD overlap deduplication',
-    '• Streamlined Single Context Space: Default to "Work" workspace with customized copilot personas',
-    '• Native Audio Diagnostics: Interactive VU meters, 440/880Hz test tone, and ScreenCaptureKit loopback test',
-    '• Per-User Speaker Reference Directory with instant prompt context injection',
-    '• Offline-resilient License Manager & In-App Software Update Checker'
+    'Live transcription of your microphone and the other side of the call, on your Mac or with ElevenLabs',
+    'Suggested answers, live translation and questions about the meeting as it happens',
+    'Encrypted recordings you can play back and export',
+    'Memory from Claude sessions, a ChatGPT export, Honcho, Hermes and your own notes',
   ].join('\n'),
 };
 
@@ -49,50 +46,38 @@ export function isNewerVersion(remoteVersion: string, currentVersion: string): b
   return false;
 }
 
-/**
- * Checks for updates given a client version.
- */
-export function checkUpdate(clientVersion: string = '1.0.0', baseUrl: string = ''): UpdateInfo {
-  const hasUpdate = isNewerVersion(LATEST_RELEASE.version, clientVersion);
-  const fullDownloadUrl = LATEST_RELEASE.downloadUrl.startsWith('http')
-    ? LATEST_RELEASE.downloadUrl
-    : `${baseUrl}${LATEST_RELEASE.downloadUrl}`;
-
+/** Offers an update only when it is newer and its file is on this server. */
+export function checkUpdate(clientVersion: string, baseUrl: string, available: boolean): UpdateInfo {
   return {
-    hasUpdate,
+    hasUpdate: available && isNewerVersion(LATEST_RELEASE.version, clientVersion),
     currentVersion: clientVersion,
     latestVersion: LATEST_RELEASE.version,
     releaseDate: LATEST_RELEASE.releaseDate,
-    downloadUrl: fullDownloadUrl,
+    downloadUrl: `${baseUrl}/downloads/${LATEST_RELEASE.file}`,
     releaseNotes: LATEST_RELEASE.releaseNotes,
     minimumOsVersion: LATEST_RELEASE.minimumOsVersion,
     mandatory: LATEST_RELEASE.mandatory,
   };
 }
 
-/**
- * Sparkle-compatible Appcast Feed JSON.
- */
-export function getAppcastFeed(baseUrl: string = ''): object {
-  const downloadUrl = LATEST_RELEASE.downloadUrl.startsWith('http')
-    ? LATEST_RELEASE.downloadUrl
-    : `${baseUrl}${LATEST_RELEASE.downloadUrl}`;
-
+/** The same release as a feed. It is empty while there is nothing to download. */
+export function getAppcastFeed(baseUrl: string, available: boolean): object {
   return {
     version: '1.0',
-    title: 'Sidebrief Updates',
-    description: 'Latest releases for Sidebrief macOS copilot',
+    title: 'Sidebrief updates',
     feed_url: `${baseUrl}/api/v1/updates/appcast.json`,
-    items: [
-      {
-        version: LATEST_RELEASE.version,
-        title: `Sidebrief ${LATEST_RELEASE.version}`,
-        pub_date: LATEST_RELEASE.releaseDate,
-        url: downloadUrl,
-        short_version: LATEST_RELEASE.version,
-        release_notes: LATEST_RELEASE.releaseNotes,
-        minimum_system_version: LATEST_RELEASE.minimumOsVersion,
-      },
-    ],
+    items: available
+      ? [
+          {
+            version: LATEST_RELEASE.version,
+            title: `Sidebrief ${LATEST_RELEASE.version}`,
+            pub_date: LATEST_RELEASE.releaseDate,
+            url: `${baseUrl}/downloads/${LATEST_RELEASE.file}`,
+            short_version: LATEST_RELEASE.version,
+            release_notes: LATEST_RELEASE.releaseNotes,
+            minimum_system_version: LATEST_RELEASE.minimumOsVersion,
+          },
+        ]
+      : [],
   };
 }

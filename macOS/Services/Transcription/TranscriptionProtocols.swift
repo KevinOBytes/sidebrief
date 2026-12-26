@@ -12,20 +12,17 @@ public enum STTProviderType: String, CaseIterable, Identifiable, Sendable {
     case appleSpeech = "apple_speech"
     case elevenlabs = "elevenlabs"
     case whisper = "whisper"
-    case mock = "mock"
 
     public var id: String { rawValue }
 
     public var displayName: String {
         switch self {
         case .appleSpeech:
-            return "Apple Speech (macOS Native, On-Device, Free)"
+            return "Apple Speech (on this Mac)"
         case .elevenlabs:
-            return "ElevenLabs Scribe v2 (Realtime Streaming)"
+            return "ElevenLabs Scribe"
         case .whisper:
-            return "OpenAI / Groq Whisper API"
-        case .mock:
-            return "Mock / Synthetic STT"
+            return "OpenAI Whisper"
         }
     }
 }

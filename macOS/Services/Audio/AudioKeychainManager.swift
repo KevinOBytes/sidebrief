@@ -1,79 +1,66 @@
 import Foundation
 import CryptoKit
-import Security
 
+public enum AudioKeyError: LocalizedError, Equatable {
+    case missing(meetingId: String)
+
+    public var errorDescription: String? {
+        "This recording can't be opened because its encryption key is not in this Mac's Keychain."
+    }
+}
+
+/// Holds one AES-256 key for each meeting's audio. A key is created only for a new recording.
+/// If the Keychain fails, this throws: audio encrypted with a key that was never saved is lost.
 public final class AudioKeychainManager: @unchecked Sendable {
-    public static let shared = AudioKeychainManager()
+    public static let shared = AudioKeychainManager(
+        storage: AppDataLocation.secretStorage(service: "com.sidebrief.audio.encryption")
+    )
 
-    private let serviceName = "com.sidebrief.audio.encryption"
-    private var inMemoryKeyCache: [String: SymmetricKey] = [:]
+    private let storage: SecretStorage
     private let lock = NSLock()
+    private var cache: [String: SymmetricKey] = [:]
 
-    private init() {}
-
-    /// Retrieves or generates a 256-bit SymmetricKey for the specified meeting ID.
-    public func getOrCreateKey(for meetingId: String) throws -> SymmetricKey {
-        lock.lock()
-        defer { lock.unlock() }
-
-        if let cached = inMemoryKeyCache[meetingId] {
-            return cached
-        }
-
-        let account = "meeting-\(meetingId)"
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-
-        if status == errSecSuccess, let data = item as? Data {
-            let key = SymmetricKey(data: data)
-            inMemoryKeyCache[meetingId] = key
-            return key
-        }
-
-        // Generate a new 256-bit key
-        let newKey = SymmetricKey(size: .bits256)
-        let keyData = newKey.withUnsafeBytes { Data($0) }
-
-        let addQuery: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: account,
-            kSecValueData as String: keyData,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        ]
-
-        SecItemDelete(query as CFDictionary)
-        let addStatus = SecItemAdd(addQuery as CFDictionary, nil)
-        guard addStatus == errSecSuccess || addStatus == errSecDuplicateItem else {
-            // If keychain fails (e.g. in test runner or sandboxed unit test without entitlements), cache in-memory
-            inMemoryKeyCache[meetingId] = newKey
-            return newKey
-        }
-
-        inMemoryKeyCache[meetingId] = newKey
-        return newKey
+    public init(storage: SecretStorage) {
+        self.storage = storage
     }
 
-    /// Deletes a meeting's encryption key from Keychain.
-    public func deleteKey(for meetingId: String) {
-        lock.lock()
-        defer { lock.unlock() }
+    /// The key for a recording that is about to be written.
+    public func getOrCreateKey(for meetingId: String) throws -> SymmetricKey {
+        try lock.withLock {
+            if let key = try storedKey(for: meetingId) { return key }
+            let key = SymmetricKey(size: .bits256)
+            try storage.write(key.withUnsafeBytes { Data($0) }, account: account(for: meetingId))
+            cache[meetingId] = key
+            return key
+        }
+    }
 
-        inMemoryKeyCache.removeValue(forKey: meetingId)
-        let account = "meeting-\(meetingId)"
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: serviceName,
-            kSecAttrAccount as String: account
-        ]
-        SecItemDelete(query as CFDictionary)
+    /// The key for a recording that already exists. Throws instead of making a key that can't open it.
+    public func existingKey(for meetingId: String) throws -> SymmetricKey {
+        try lock.withLock {
+            guard let key = try storedKey(for: meetingId) else {
+                throw AudioKeyError.missing(meetingId: meetingId)
+            }
+            return key
+        }
+    }
+
+    public func deleteKey(for meetingId: String) {
+        lock.withLock {
+            cache[meetingId] = nil
+            try? storage.delete(account: account(for: meetingId))
+        }
+    }
+
+    private func account(for meetingId: String) -> String {
+        "meeting-\(meetingId)"
+    }
+
+    private func storedKey(for meetingId: String) throws -> SymmetricKey? {
+        if let key = cache[meetingId] { return key }
+        guard let data = try storage.read(account: account(for: meetingId)) else { return nil }
+        let key = SymmetricKey(data: data)
+        cache[meetingId] = key
+        return key
     }
 }

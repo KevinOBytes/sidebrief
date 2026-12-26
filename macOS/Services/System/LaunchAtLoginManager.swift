@@ -25,6 +25,10 @@ public final class LaunchAtLoginManager: ObservableObject, @unchecked Sendable {
 
     public func setEnabled(_ enable: Bool) {
         UserDefaults.standard.set(enable, forKey: "launch_at_login_fallback")
+        guard AppDataLocation.isLive else {
+            self.isEnabled = enable
+            return
+        }
         if #available(macOS 13.0, *) {
             do {
                 if enable {

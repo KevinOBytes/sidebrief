@@ -321,43 +321,6 @@ public final class MeetingExportService: @unchecked Sendable {
         return pdfData as Data
     }
 
-    // MARK: - Save Dialog Helper
-
-    @MainActor
-    public func exportWithSavePanel(
-        filename: String,
-        fileExtension: String,
-        data: Data,
-        completion: (@Sendable @MainActor (URL?) -> Void)? = nil
-    ) {
-        let savePanel = NSSavePanel()
-        let sanitized = filename.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
-        let base = sanitized.isEmpty ? "Meeting_Transcript" : sanitized
-        savePanel.nameFieldStringValue = "\(base).\(fileExtension)"
-        savePanel.canCreateDirectories = true
-
-        savePanel.begin { result in
-            if result == .OK, let url = savePanel.url {
-                try? data.write(to: url)
-                completion?(url)
-            } else {
-                completion?(nil)
-            }
-        }
-    }
-
-    @MainActor
-    public func exportWithSavePanel(
-        filename: String,
-        fileExtension: String,
-        textContent: String,
-        completion: (@Sendable @MainActor (URL?) -> Void)? = nil
-    ) {
-        if let data = textContent.data(using: .utf8) {
-            exportWithSavePanel(filename: filename, fileExtension: fileExtension, data: data, completion: completion)
-        }
-    }
-
     // MARK: - Helper
 
     public func formatTimeOffsetMs(_ ms: Int64) -> String {

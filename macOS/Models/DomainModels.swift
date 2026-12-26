@@ -44,7 +44,7 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
             description: "Primary workspace for work meetings, architecture, and team discussions",
             retentionDays: 365,
             allowedProviders: ["elevenlabs", "openrouter", "openai", "anthropic"],
-            customPrompt: "You are an executive and technical copilot for Work meetings. Provide crisp, high-conviction answers, structured takeaways, and actionable follow-ups."
+            customPrompt: "These are work meetings. Give short, direct answers in plain words, and name the next step when there is one."
         )
     ]
 }
@@ -225,8 +225,10 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Hashable {
     public let meetingId: String
     public let trackId: String
     public let providerSegmentId: String
-    public var speakerLabel: String // "You", "Remote Speaker", "Alice", etc.
+    public var speakerLabel: String // "You", "Speaker 1", "Alice", etc.
     public var text: String
+    /// The text in the user's own language, when live translation was on.
+    public var translation: String?
     public var startOffsetMs: Int64
     public var endOffsetMs: Int64
     public var isProvisional: Bool
@@ -241,6 +243,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Hashable {
         providerSegmentId: String = UUID().uuidString,
         speakerLabel: String,
         text: String,
+        translation: String? = nil,
         startOffsetMs: Int64,
         endOffsetMs: Int64,
         isProvisional: Bool = false,
@@ -254,6 +257,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Hashable {
         self.providerSegmentId = providerSegmentId
         self.speakerLabel = speakerLabel
         self.text = text
+        self.translation = translation
         self.startOffsetMs = startOffsetMs
         self.endOffsetMs = endOffsetMs
         self.isProvisional = isProvisional
@@ -730,6 +734,8 @@ public struct TokenUsage: Codable, Sendable, Hashable {
     public var estimatedCostUSD: Double
     public var queryCount: Int
     public var audioDurationSeconds: Double
+    /// True when a model with an unknown price was used, so the real cost is higher.
+    public var isCostIncomplete = false
 
     public init(
         promptTokens: Int = 0,
@@ -752,9 +758,10 @@ public struct TokenUsage: Codable, Sendable, Hashable {
 
 public enum SyncStatus: Equatable, Sendable {
     case idle
-    case syncing(chunksRemaining: Int)
-    case synced
-    case offline(pendingCount: Int)
+    case syncing(remaining: Int)
+    case synced(Date)
+    /// Nothing is lost: what is waiting is sent again later.
+    case waiting(items: Int, reason: String)
 }
 
 // MARK: - Speaker Profile

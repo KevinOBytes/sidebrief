@@ -203,9 +203,22 @@ CREATE TABLE IF NOT EXISTS document_chunks (
 -- Tombstones for Idempotent Sync and Zombie Prevention
 CREATE TABLE IF NOT EXISTS tombstones (
     id TEXT PRIMARY KEY,
-    entity_type TEXT NOT NULL, -- 'meeting', 'track', 'chunk', 'document'
+    entity_type TEXT NOT NULL, -- 'meeting', 'memory' or 'space'
     space_id TEXT NOT NULL,
     deleted_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Memory facts that the user can see and edit
+CREATE TABLE IF NOT EXISTS memory_facts (
+    id TEXT PRIMARY KEY,
+    space_id TEXT NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    category TEXT NOT NULL DEFAULT 'General',
+    key TEXT NOT NULL,
+    value TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Audit Events
@@ -252,6 +265,11 @@ ALTER TABLE licenses ADD COLUMN IF NOT EXISTS machine_name TEXT;
 ALTER TABLE licenses ADD COLUMN IF NOT EXISTS last_ip TEXT;
 ALTER TABLE licenses ADD COLUMN IF NOT EXISTS use_count INT NOT NULL DEFAULT 0;
 ALTER TABLE licenses ADD COLUMN IF NOT EXISTS last_used_at TIMESTAMPTZ;
+ALTER TABLE licenses ADD COLUMN IF NOT EXISTS emailed_at TIMESTAMPTZ;
+ALTER TABLE transcript_segments ADD COLUMN IF NOT EXISTS translation TEXT;
+-- An id is deleted in one space and for one kind of item, never everywhere.
+ALTER TABLE tombstones DROP CONSTRAINT IF EXISTS tombstones_pkey;
+ALTER TABLE tombstones ADD CONSTRAINT tombstones_pkey PRIMARY KEY (space_id, entity_type, id);
 
 -- Indexes
 CREATE INDEX IF NOT EXISTS idx_meetings_space_id ON meetings(space_id);
@@ -263,6 +281,7 @@ CREATE INDEX IF NOT EXISTS idx_documents_space_id ON documents(space_id);
 CREATE INDEX IF NOT EXISTS idx_documents_search ON documents USING GIN(search_vector);
 CREATE INDEX IF NOT EXISTS idx_document_chunks_space_id ON document_chunks(space_id);
 CREATE INDEX IF NOT EXISTS idx_tombstones_space_id ON tombstones(space_id);
+CREATE INDEX IF NOT EXISTS idx_memory_facts_space_id ON memory_facts(space_id);
 CREATE INDEX IF NOT EXISTS idx_licenses_key ON licenses(license_key);
 CREATE INDEX IF NOT EXISTS idx_licenses_email ON licenses(email);
 CREATE INDEX IF NOT EXISTS idx_license_usage_key ON license_usage_logs(license_key);
@@ -282,6 +301,31 @@ ALTER TABLE connectors ENABLE ROW LEVEL SECURITY;
 ALTER TABLE documents ENABLE ROW LEVEL SECURITY;
 ALTER TABLE document_chunks ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tombstones ENABLE ROW LEVEL SECURITY;
+ALTER TABLE memory_facts ENABLE ROW LEVEL SECURITY;
+
+-- A row is visible only in the transaction's current space, which withTransaction() sets. Without a current space
+-- the comparison is NULL and nothing is visible. The policies apply to a restricted role, not to the table owner.
+DO $$
+DECLARE
+    item TEXT;
+    current_space CONSTANT TEXT := 'NULLIF(current_setting(''app.current_space_id'', true), '''')';
+BEGIN
+    EXECUTE 'DROP POLICY IF EXISTS spaces_isolation_policy ON spaces';
+    EXECUTE format('CREATE POLICY spaces_isolation_policy ON spaces USING (id = %s)', current_space);
+
+    FOREACH item IN ARRAY ARRAY['meetings', 'connectors', 'documents', 'document_chunks', 'tombstones', 'memory_facts'] LOOP
+        EXECUTE format('DROP POLICY IF EXISTS %I ON %I', item || '_isolation_policy', item);
+        EXECUTE format('CREATE POLICY %I ON %I USING (space_id = %s)', item || '_isolation_policy', item, current_space);
+    END LOOP;
+
+    FOREACH item IN ARRAY ARRAY['audio_tracks', 'audio_chunks', 'transcript_segments', 'meeting_summaries', 'decisions', 'action_items', 'suggestions'] LOOP
+        EXECUTE format('DROP POLICY IF EXISTS %I ON %I', item || '_isolation_policy', item);
+        EXECUTE format(
+            'CREATE POLICY %I ON %I USING (EXISTS (SELECT 1 FROM meetings m WHERE m.id = meeting_id AND m.space_id = %s))',
+            item || '_isolation_policy', item, current_space
+        );
+    END LOOP;
+END $$;
 
 -- Default Context Spaces Seed (Single default "Work" space)
 INSERT INTO spaces (id, name, description)

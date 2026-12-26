@@ -59,25 +59,28 @@ cat << 'EOF' > "$CONTENTS/Info.plist"
     <key>CFBundleIconName</key>
     <string>AppIcon</string>
     <key>CFBundleVersion</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.0.0</string>
+    <string>1.1.0</string>
     <key>LSMinimumSystemVersion</key>
-    <string>14.0</string>
+    <string>15.0</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Sidebrief requires microphone access to record and transcribe your side of meetings with AES-GCM 256-bit encryption.</string>
+    <string>Sidebrief records your side of a meeting. Recordings are encrypted on this Mac.</string>
     <key>NSSpeechRecognitionUsageDescription</key>
-    <string>Sidebrief uses speech recognition to transcribe meeting audio directly on your Mac.</string>
+    <string>Sidebrief can write down what is said with Apple's speech recognition.</string>
     <key>NSScreenCaptureUsageDescription</key>
-    <string>Sidebrief captures system audio via ScreenCaptureKit to transcribe remote participants.</string>
-    <key>NSSystemAdministrationUsageDescription</key>
-    <string>Sidebrief captures system audio via ScreenCaptureKit to transcribe remote participants.</string>
+    <string>Sidebrief records the Mac's sound so that it can write down what the other people in a call say.</string>
     <key>NSCalendarsUsageDescription</key>
-    <string>Sidebrief accesses your calendar to detect upcoming meetings, link meeting titles, and identify attendees.</string>
+    <string>Sidebrief shows your next meetings so that you can start recording them with one click.</string>
     <key>NSCalendarsFullAccessUsageDescription</key>
-    <string>Sidebrief accesses your calendar to detect upcoming meetings, link meeting titles, and identify attendees.</string>
+    <string>Sidebrief shows your next meetings so that you can start recording them with one click.</string>
+    <key>NSAppTransportSecurity</key>
+    <dict>
+        <key>NSAllowsLocalNetworking</key>
+        <true/>
+    </dict>
     <key>CFBundleURLTypes</key>
     <array>
         <dict>
@@ -146,17 +149,21 @@ EOF_CONF
     codesign -d -r- "$APP_BUNDLE"
 fi
 
-# 6. Install to /Applications
-echo "--> Installing to /Applications/Sidebrief.app..."
-pkill -f SidebriefApp || true
-sleep 0.5
-rm -rf /Applications/Sidebrief.app
-cp -R "$APP_BUNDLE" /Applications/Sidebrief.app
-xattr -cr /Applications/Sidebrief.app 2>/dev/null || true
-
-if [ -f "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister" ]; then
-    echo "--> Refreshing LaunchServices register..."
-    /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f /Applications/Sidebrief.app || true
+if [ "${1:-}" != "--install" ]; then
+    echo "=== Package complete: $APP_BUNDLE ==="
+    exit 0
 fi
 
-echo "=== Package & Install Complete: /Applications/Sidebrief.app ==="
+# 6. Replace the installed copy. The app is asked to quit, never killed.
+INSTALLED="/Applications/Sidebrief.app"
+if pgrep -x SidebriefApp > /dev/null; then
+    osascript -e 'tell application id "com.sidebrief.macos" to quit' || true
+    for _ in $(seq 1 30); do pgrep -x SidebriefApp > /dev/null || break; sleep 1; done
+    if pgrep -x SidebriefApp > /dev/null; then
+        echo "Error: Sidebrief is still running. Quit it, then run this again."
+        exit 1
+    fi
+fi
+rm -rf "$INSTALLED"
+cp -R "$APP_BUNDLE" "$INSTALLED"
+echo "=== Installed: $INSTALLED ==="
