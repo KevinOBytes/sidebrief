@@ -507,7 +507,12 @@ struct RecordingClockTests {
 
     @Test("The fast frequency analysis agrees with the plain formula")
     func frequencies() {
-        let window = (0..<1_024).map { Float(sin(Double($0) * 0.31) * 0.6 + cos(Double($0) * 1.7) * 0.2) }
+        let window = (0..<1_024).map { index -> Float in
+            let time = Double(index)
+            let low: Double = sin(time * 0.31) * 0.6
+            let high: Double = cos(time * 1.7) * 0.2
+            return Float(low + high)
+        }
         let fast = VoiceprintEngine.magnitudes(window)
         #expect(fast.count == 511)
         for bin in stride(from: 1, through: 511, by: 17) {
