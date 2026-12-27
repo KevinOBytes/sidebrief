@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import Synchronization
 import Testing
 @testable import SidebriefCore
 
@@ -35,8 +36,13 @@ final class FakeAudio: MeetingAudio, @unchecked Sendable {
 final class LateTranscriber: TranscriptionServiceProtocol, @unchecked Sendable {
     let eventStream: AsyncStream<TranscriptionEvent>
     let input: AsyncStream<TranscriptionEvent>.Continuation
+    /// The tracks whose start is already in the stream.
+    let started = Mutex<Set<String>>([])
     init() { (eventStream, input) = AsyncStream.makeStream(of: TranscriptionEvent.self) }
-    func startSession(meetingId: String, track: AudioTrack) async throws { input.yield(.started(trackId: track.id)) }
+    func startSession(meetingId: String, track: AudioTrack) async throws {
+        input.yield(.started(trackId: track.id))
+        started.withLock { _ = $0.insert(track.id) }
+    }
     func sendAudioChunk(trackId: String, pcmData: Data, sampleCount: Int, offsetMs: Int64) async throws {}
     func endSession(trackId: String) async throws {
         try await Task.sleep(for: .milliseconds(80))
@@ -224,6 +230,8 @@ struct LiveMeetingTests {
         let live = LiveMeeting(audio: FakeAudio(), store: store)
         await live.start(setup(transcriber))
         let id = try #require(live.meeting?.id)
+        // The tracks start in the background, and a start ends the problem that came before it.
+        #expect(await eventually { transcriber.started.withLock { $0.count } == 2 })
         transcriber.input.yield(.error(trackId: "system-\(id)", message: "Lost."))
         #expect(await eventually { live.problems[.transcription]?.contains("other people") == true })
         transcriber.input.yield(.started(trackId: "mic-\(id)"))

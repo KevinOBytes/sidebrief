@@ -94,7 +94,7 @@ public struct MeetingAssistant: Sendable {
         }
         let first = FirstTime()
         let onText: (@Sendable (String) async -> Void)? = onFirst.map { onFirst in
-            { text in
+            { @Sendable text in
                 guard await !first.isOver, let answer = SuggestionAnswer.beginning(of: text) else { return }
                 await first.end()
                 await onFirst(answer.card(id: id, for: request, model: model, latencyMs: milliseconds(), usage: nil))

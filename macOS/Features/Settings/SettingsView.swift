@@ -81,7 +81,7 @@ struct ProfileSettings: View {
         Form {
             Section {
                 TextField("Your name", text: $name, prompt: Text(NSFullUserName()))
-                TextField("Role", text: $role, prompt: Text("Head of security"))
+                TextField("Role", text: $role, prompt: Text("For example, head of security"))
                 TextField("Company or organization", text: $organization, prompt: Text("Where you work"))
             }
             Section {
