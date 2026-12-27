@@ -172,7 +172,7 @@ struct NameSpeakerView: View {
                     ForEach(knownNames, id: \.self) { Text($0).tag($0) }
                 }
             }
-            Text("Sidebrief remembers this voice in this space and names it next time.")
+            Text("The name applies to this whole meeting. The person is also added to People in this space.")
                 .font(.callout)
                 .foregroundStyle(.quiet)
             HStack {

@@ -90,7 +90,17 @@ public final class AppModel: ObservableObject {
         if !memory.isLoading { memory.reload() }
         Task {
             await live.start(.current(space: activeSpace, title: title, agenda: agenda, store: store, memory: memory))
+            // The call is in front from now on, so the help has to be above it.
+            let opensPanel = UserDefaults.standard.object(forKey: SettingsKey.opensPanel) as? Bool ?? true
+            if live.phase == .recording, opensPanel { showFloatingPanel() }
         }
+    }
+
+    /// Asks for help, and makes sure that the answer can be seen.
+    public func requestHelp() {
+        guard live.phase == .recording || live.phase == .paused else { return }
+        live.requestHelp()
+        showFloatingPanel()
     }
 
     public func stopMeeting() {
@@ -98,6 +108,7 @@ public final class AppModel: ObservableObject {
     }
 
     private func meetingFinished(_ meeting: Meeting) {
+        FloatingPanelController.shared.hide()
         reloadMeetings()
         selectedMeetingId = meeting.id
         if live.segments.isEmpty { return }
@@ -109,12 +120,15 @@ public final class AppModel: ObservableObject {
         summarizing.insert(meeting.id)
         summaryErrors[meeting.id] = nil
         let space = spaces.first { $0.id == meeting.spaceId } ?? activeSpace
-        let assistant = MeetingSetup.assistant(settings: AppSettings(), space: space)
+        let settings = AppSettings()
+        let assistant = MeetingSetup.assistant(settings: settings, space: space)
+        let guidance = [settings.profile.text(for: settings.userName), space.customPrompt]
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
         let transcript = store.getTranscriptSegments(meetingId: meeting.id)
         Task {
             do {
                 let summary = try await assistant.summarize(
-                    meetingId: meeting.id, transcript: transcript, agenda: meeting.agenda
+                    meetingId: meeting.id, transcript: transcript, agenda: meeting.agenda, guidance: guidance
                 )
                 store.saveSummary(summary.value)
                 addCost(summary.usage, to: meeting.id)
@@ -144,6 +158,20 @@ public final class AppModel: ObservableObject {
         meeting.title = title
         store.saveMeeting(meeting)
         reloadMeetings()
+    }
+
+    /// Gives a speaker a name in one meeting, and keeps the person for later meetings in the same space.
+    public func nameSpeaker(_ label: String, to name: String, in meeting: Meeting) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != label else { return }
+        if live.meeting?.id == meeting.id {
+            live.renameSpeaker(label, to: name)
+        } else {
+            store.renameSpeakerInTranscript(meetingId: meeting.id, oldLabel: label, newLabel: name)
+        }
+        let isKnown = store.getSpeakerProfiles(spaceId: meeting.spaceId)
+            .contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+        if !isKnown { store.saveSpeakerProfile(SpeakerProfile(spaceId: meeting.spaceId, name: name)) }
     }
 
     public func deleteMeeting(_ meeting: Meeting) {
@@ -207,8 +235,10 @@ public final class AppModel: ObservableObject {
     // MARK: - Floating panel
 
     public func toggleFloatingPanel() {
-        FloatingPanelController.shared.toggle {
-            FloatingAssistantView().environmentObject(live)
-        }
+        if FloatingPanelController.shared.isVisible { FloatingPanelController.shared.hide() } else { showFloatingPanel() }
+    }
+
+    private func showFloatingPanel() {
+        FloatingPanelController.shared.show { FloatingAssistantView().environmentObject(live) }
     }
 }

@@ -128,7 +128,10 @@ public actor MemoryLibrary {
         return statuses
     }
 
-    public func search(_ query: String, spaceId: String, limit: Int = 5) async -> MemorySearchResult {
+    /// - Parameter patience: How long to wait for a service. Someone is waiting for an answer, so a slow one is left out.
+    public func search(
+        _ query: String, spaceId: String, limit: Int = 5, patience: Duration = .seconds(2)
+    ) async -> MemorySearchResult {
         let allowed = connections.filter { $0.spaceIds.contains(spaceId) }
         let token = honchoToken
         var ranked: [Int: [MemoryPassage]] = [:]
@@ -144,7 +147,8 @@ public actor MemoryLibrary {
 
         // What was said in the meeting can hold a credential too, so clean it before it leaves the app.
         let remoteQuery = CredentialRedactor.redact(query)
-        await withTaskGroup(of: (Int, Result<[MemoryPassage], any Error>).self) { group in
+        var waiting = Set(allowed.indices.filter { allowed[$0].kind == .honcho })
+        if !waiting.isEmpty { await withTaskGroup(of: (Int, Result<[MemoryPassage], any Error>)?.self) { group in
             for (position, connection) in allowed.enumerated() where connection.kind == .honcho {
                 group.addTask {
                     do {
@@ -160,13 +164,25 @@ public actor MemoryLibrary {
                     }
                 }
             }
-            for await (position, result) in group {
+            group.addTask {
+                try? await Task.sleep(for: patience)
+                return nil
+            }
+            while !waiting.isEmpty, let next = await group.next() {
+                guard let (position, result) = next else {
+                    for position in waiting {
+                        failures[allowed[position].id] = "It took too long, so the latest answer doesn't use it."
+                    }
+                    break
+                }
+                waiting.remove(position)
                 switch result {
                 case .success(let passages): ranked[position] = passages.map(Self.cleaned)
                 case .failure(let error): failures[allowed[position].id] = error.localizedDescription
                 }
             }
-        }
+            group.cancelAll()
+        } }
 
         let lists = ranked.sorted { $0.key < $1.key }.map(\.value)
         return MemorySearchResult(passages: Self.interleave(lists, limit: limit), failures: failures)
@@ -226,7 +242,7 @@ public actor MemoryLibrary {
         case .notes: return NotesMemorySource(location: url)
         case .claudeSessions: return ClaudeSessionsMemorySource(location: url)
         case .chatGPTExport: return ChatGPTExportMemorySource(location: url)
-        case .honcho, .facts: return nil
+        case .honcho, .facts, .meetings: return nil
         }
     }
 }

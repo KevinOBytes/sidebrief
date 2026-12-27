@@ -76,8 +76,11 @@ public final class MemorySettings: ObservableObject {
         reload()
     }
 
-    /// Returns a search for one space: its saved facts first, then the sources it may use.
-    func finder(for spaceId: String, facts: [MemoryFact]) -> @Sendable (String) async -> [MemoryPassage] {
+    /// Returns a search for one space: its saved facts first, then its past meetings and the sources it may use.
+    /// - Parameter pastMeetings: Reads the earlier meetings. It runs away from the main thread, and only once.
+    func finder(
+        for spaceId: String, facts: [MemoryFact], pastMeetings: @escaping @Sendable () -> [MemoryPassage] = { [] }
+    ) -> @Sendable (String) async -> [MemoryPassage] {
         let passages = facts.map { fact in
             MemoryPassage(
                 id: "fact-\(fact.id)",
@@ -90,11 +93,12 @@ public final class MemorySettings: ObservableObject {
         }
         let pinned = zip(facts, passages).filter { $0.0.isPinned }.prefix(5).map(\.1)
         let index = PassageIndex(passages)
+        let meetings = Task.detached(priority: .utility) { PassageIndex(pastMeetings()) }
         return { [library, weak self] query in
             let saved = pinned + index.search(query, limit: 3).filter { !pinned.contains($0) }
             let result = await library.search(query, spaceId: spaceId, limit: 5)
             await self?.note(result.failures)
-            return saved + result.passages
+            return await saved + meetings.value.search(query, limit: 2) + result.passages
         }
     }
 

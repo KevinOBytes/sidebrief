@@ -1,6 +1,8 @@
 import Foundation
 
 /// Transcribes each track over its own ElevenLabs realtime connection.
+///
+/// The other side of a call can hold several people, so that track also asks who is speaking. The microphone is the user.
 public final class ElevenLabsStreamingSTTAdapter: TranscriptionServiceProtocol, @unchecked Sendable {
     private let apiKey: String
     private let modelId: String
@@ -15,12 +17,15 @@ public final class ElevenLabsStreamingSTTAdapter: TranscriptionServiceProtocol, 
     private let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionEvent.self)
     public var eventStream: AsyncStream<TranscriptionEvent> { stream }
 
+    /// The first realtime model that tells speakers apart and notices when someone has finished.
+    public static let defaultModel = "scribe_v3_live"
+
     /// - Parameters:
     ///   - languageCode: The spoken language, or nil to let ElevenLabs detect it.
     ///   - vocabulary: Names and terms to listen for. ElevenLabs charges about 20% more when any are sent.
     public convenience init(
         apiKey: String,
-        modelId: String = "scribe_v2_realtime",
+        modelId: String = ElevenLabsStreamingSTTAdapter.defaultModel,
         languageCode: String? = nil,
         vocabulary: [String] = []
     ) {
@@ -36,7 +41,7 @@ public final class ElevenLabsStreamingSTTAdapter: TranscriptionServiceProtocol, 
 
     init(
         apiKey: String,
-        modelId: String = "scribe_v2_realtime",
+        modelId: String = ElevenLabsStreamingSTTAdapter.defaultModel,
         languageCode: String? = nil,
         vocabulary: [String] = [],
         timing: ElevenLabsTrackConnection.Timing,
@@ -51,22 +56,12 @@ public final class ElevenLabsStreamingSTTAdapter: TranscriptionServiceProtocol, 
     }
 
     public func startSession(meetingId: String, track: AudioTrack) async throws {
-        let isMic = track.sourceType == .microphone
-        let sampleRate = track.sampleRate
         let connection = ElevenLabsTrackConnection(
             track: track,
             meetingId: meetingId,
-            request: makeRequest(sampleRate: Int(sampleRate)),
+            request: makeRequest(sampleRate: Int(track.sampleRate), labelsSpeakers: track.sourceType == .systemAudio),
             timing: timing,
             connect: connect,
-            nameSpeaker: { voiced in
-                SpeakerDiarizationService.shared.attributeSpeaker(
-                    meetingId: meetingId,
-                    isMic: isMic,
-                    pcmData: voiced,
-                    sampleRate: sampleRate
-                )
-            },
             emit: { [continuation] event in continuation.yield(event) }
         )
         lock.withLock { connections[track.id] = connection }
@@ -83,13 +78,17 @@ public final class ElevenLabsStreamingSTTAdapter: TranscriptionServiceProtocol, 
         await connection?.finish()
     }
 
-    func makeRequest(sampleRate: Int) -> URLRequest {
+    func makeRequest(sampleRate: Int, labelsSpeakers: Bool = false) -> URLRequest {
         var components = URLComponents(string: "wss://api.elevenlabs.io/v1/speech-to-text/realtime")!
         var items = [
             URLQueryItem(name: "model_id", value: modelId),
             URLQueryItem(name: "audio_format", value: "pcm_\(sampleRate)"),
-            URLQueryItem(name: "commit_strategy", value: "vad")
+            // Ends a line when the sentence sounds finished, or else after a pause.
+            URLQueryItem(name: "commit_strategy", value: "turn_prediction"),
+            URLQueryItem(name: "end_of_turn_silence_ms", value: "500"),
+            URLQueryItem(name: "vad_silence_threshold_secs", value: "1.2")
         ]
+        if labelsSpeakers { items.append(URLQueryItem(name: "diarize", value: "true")) }
         if let languageCode {
             items.append(URLQueryItem(name: "language_code", value: languageCode))
         }

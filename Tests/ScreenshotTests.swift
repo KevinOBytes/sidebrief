@@ -13,9 +13,9 @@ struct ScreenshotTests {
     )
 
     private let answer = """
-    {"topic":"When the export button ships","response":{"label":"Answer","text":"It ships on Friday. The Safari fix is merged, and Priya runs the last checks tomorrow. If they fail, we move it to Monday and I tell you the same day.","reason":"The date is in your notes."},
-    "alternatives":[{"label":"Ask first","text":"Friday works if we leave the PDF option for the next release. Is that acceptable for your customers?","reason":null}],
-    "evidence":[{"quote":"The export button ships on Friday","memoryNumber":1}],"uncertainty":"Nobody has said who tells the customers.","followUps":["Who signs off the release?"]}
+    {"topic":"When the export button ships","evidence":[{"quote":"The export button ships on Friday","memoryNumber":1}],"uncertainty":"Nobody has said who tells the customers.",
+    "response":{"label":"Answer","text":"It ships on Friday. The Safari fix is merged, and Priya runs the last checks tomorrow.","translation":null,"reason":"The date is in your notes."},
+    "alternatives":[{"label":"Ask first","text":"Friday works if we leave the PDF option for the next release. Is that acceptable for your customers?","translation":null,"reason":null}],"followUps":["Who signs off the release?"]}
     """
 
     @Test("Draw all screens")
@@ -79,6 +79,7 @@ struct ScreenshotTests {
         try await draw("7-people", 860, 500) { PeopleView() }
         try await draw("8-settings-transcription", 620, 520) { TranscriptionSettings() }
         try await draw("9-settings-assistant", 620, 520) { AssistantSettings() }
+        try await draw("9b-settings-profile", 620, 520) { ProfileSettings() }
         try await draw("10-settings-audio", 620, 520) { AudioSettings() }
         try await draw("11-settings-spaces", 620, 520) { SpaceSettings() }
         try await draw("12-first-run", 600, 580) { OnboardingView {} }

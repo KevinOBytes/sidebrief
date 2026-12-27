@@ -59,7 +59,7 @@ struct SidebriefApp: App {
                 .keyboardShortcut(".")
                 .disabled(live.phase != .recording && live.phase != .paused)
             Divider()
-            Button("Help me answer") { live.requestHelp() }
+            Button("Help me answer") { model.requestHelp() }
                 .disabled(live.phase != .recording && live.phase != .paused)
             Button("Show or hide the floating panel") { model.toggleFloatingPanel() }
                 .keyboardShortcut("h", modifiers: [.command, .option])
@@ -87,7 +87,7 @@ struct SidebriefApp: App {
             }
         }
         Divider()
-        Button("Help me answer") { live.requestHelp() }.disabled(!live.isActive)
+        Button("Help me answer") { model.requestHelp() }.disabled(!live.isActive)
         Button("Show or hide the floating panel") { model.toggleFloatingPanel() }
         Divider()
         Button("Open Sidebrief") {

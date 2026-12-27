@@ -23,7 +23,7 @@ public struct MainView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 620)
-        .task { GlobalHotKey.shared.register { live.requestHelp() } }
+        .task { GlobalHotKey.shared.register { model.requestHelp() } }
     }
 
     @ViewBuilder

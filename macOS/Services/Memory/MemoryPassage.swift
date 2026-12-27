@@ -3,6 +3,8 @@ import Foundation
 public enum MemorySourceKind: String, Codable, Sendable {
     /// Facts saved in Sidebrief itself.
     case facts
+    /// Earlier meetings in the same space.
+    case meetings
     /// Markdown notes such as MEMORY.md, AGENTS.md, SOUL.md or Hermes memory files.
     case notes
     case claudeSessions
@@ -15,6 +17,7 @@ public enum MemorySourceKind: String, Codable, Sendable {
     public var displayName: String {
         switch self {
         case .facts: "Saved facts"
+        case .meetings: "Past meetings"
         case .notes: "Notes"
         case .claudeSessions: "Claude sessions"
         case .chatGPTExport: "ChatGPT export"

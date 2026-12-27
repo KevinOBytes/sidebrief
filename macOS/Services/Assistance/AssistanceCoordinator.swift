@@ -2,6 +2,7 @@ import Foundation
 
 @MainActor
 public protocol AssistanceCoordinatorDelegate: AnyObject {
+    /// Called twice for one card: with its main response, and again when the rest of it is written.
     func assistance(_ coordinator: AssistanceCoordinator, didSuggest card: SuggestionCard)
     func assistance(_ coordinator: AssistanceCoordinator, didFail message: String)
     func assistance(_ coordinator: AssistanceCoordinator, isWorking: Bool)
@@ -19,6 +20,10 @@ public final class AssistanceCoordinator {
     public var instructions: String
     public var vocabulary: [CustomVocabularyItem] = []
     public var speakerProfiles: [SpeakerProfile] = []
+    public var profile = UserProfile()
+    public var agenda = ""
+    /// The user's own language while translation is on, by its name.
+    public var language: String?
     public var evaluationCadenceSeconds: TimeInterval = 10
     public var assistant: MeetingAssistant {
         // New settings can fix whatever stopped the automatic suggestions.
@@ -30,6 +35,17 @@ public final class AssistanceCoordinator {
     public private(set) var transcript: [TranscriptSegment] = []
     private var provisional: [String: TranscriptSegment] = [:]
     private var revision = 0
+
+    /// Notes on the lines that are no longer in `transcript`, and the lines that still have to be added to them.
+    private(set) var notes = ""
+    private var unnoted: [TranscriptSegment] = []
+    private var notesTask: Task<Void, Never>?
+
+    /// Waits for a pause in an unfinished question, so that the answer can start before the line is finished.
+    private var pauseTask: Task<Void, Never>?
+    private let questionPause: Duration
+    /// The unfinished question that was already sent.
+    private var early: (id: String, words: [Substring])?
 
     private var task: Task<Void, Never>?
     private var runningReason: TriggerReason?
@@ -53,6 +69,7 @@ public final class AssistanceCoordinator {
         assistant: MeetingAssistant,
         instructions: String = "",
         userName: String = "User",
+        questionPause: Duration = .milliseconds(350),
         now: @escaping () -> Date = { Date() },
         findMemory: @escaping @Sendable (String) async -> [MemoryPassage] = { _ in [] }
     ) {
@@ -60,6 +77,7 @@ public final class AssistanceCoordinator {
         self.assistant = assistant
         self.instructions = instructions
         self.userName = userName
+        self.questionPause = questionPause
         self.now = now
         self.findMemory = findMemory
     }
@@ -67,23 +85,97 @@ public final class AssistanceCoordinator {
     // MARK: - Input
 
     public func handleProvisionalSegment(_ segment: TranscriptSegment) {
+        let isNew = provisional[segment.trackId]?.text != segment.text
         provisional[segment.trackId] = segment
+        // The user needs help with what the others say, not with their own words.
+        guard !segment.isFromUser else { return }
         if Self.isSubstantiveSpeech(segment.text) { hasNewSpeech = true }
+        if isNew { waitForPause(in: segment) }
     }
 
     public func handleCommittedSegment(_ segment: TranscriptSegment) {
         provisional[segment.trackId] = nil
         transcript.append(segment)
-        if transcript.count > Self.transcriptWindow + Self.windowStep { transcript.removeFirst(Self.windowStep) }
+        if transcript.count > Self.transcriptWindow + Self.windowStep {
+            unnoted += transcript.prefix(Self.windowStep)
+            transcript.removeFirst(Self.windowStep)
+            updateNotes()
+        }
         revision += 1
+        guard !segment.isFromUser else { return }
+        pauseTask?.cancel()
 
-        if Self.detectQuestion(in: segment.text) {
+        let isQuestion = Self.detectQuestion(in: segment.text)
+        if let early, early.id == segment.id {
+            self.early = nil
+            // The finished line often only adds punctuation. When a word changed, the answer may no longer fit.
+            if Self.words(in: segment.text) != early.words, isQuestion { start(.question) }
+            return
+        }
+        if isQuestion {
             startAutomatically(.question)
         } else if Self.detectDecision(in: segment.text) {
             startAutomatically(.decision)
         } else if Self.isSubstantiveSpeech(segment.text) {
             hasNewSpeech = true
             checkPeriodicCadence()
+        }
+    }
+
+    /// Takes over what became known about finished lines: who said them, or what they mean in the user's language.
+    func update(_ lines: [TranscriptSegment]) {
+        for line in lines {
+            if let index = transcript.firstIndex(where: { $0.id == line.id }) { transcript[index] = line }
+            if let index = unnoted.firstIndex(where: { $0.id == line.id }) { unnoted[index] = line }
+        }
+    }
+
+    func replace(_ id: String, with lines: [TranscriptSegment]) {
+        if let index = transcript.firstIndex(where: { $0.id == id }) { transcript.replaceSubrange(index...index, with: lines) }
+        if let index = unnoted.firstIndex(where: { $0.id == id }) { unnoted.replaceSubrange(index...index, with: lines) }
+    }
+
+    func remove(_ ids: [String]) {
+        transcript.removeAll { ids.contains($0.id) }
+        unnoted.removeAll { ids.contains($0.id) }
+    }
+
+    func renameSpeaker(_ label: String, to name: String) {
+        for index in transcript.indices where transcript[index].speakerLabel == label { transcript[index].speakerLabel = name }
+        for index in unnoted.indices where unnoted[index].speakerLabel == label { unnoted[index].speakerLabel = name }
+        for (track, line) in provisional where line.speakerLabel == label { provisional[track]?.speakerLabel = name }
+    }
+
+    private func waitForPause(in segment: TranscriptSegment) {
+        pauseTask?.cancel()
+        pauseTask = nil
+        guard Self.words(in: segment.text).count >= 4, Self.detectQuestion(in: segment.text) else { return }
+        pauseTask = Task { [weak self, questionPause] in
+            try? await Task.sleep(for: questionPause)
+            guard !Task.isCancelled else { return }
+            self?.answerEarly(segment)
+        }
+    }
+
+    private func answerEarly(_ segment: TranscriptSegment) {
+        let words = Self.words(in: segment.text)
+        guard provisional[segment.trackId]?.id == segment.id, early?.id != segment.id || early?.words != words else { return }
+        if startAutomatically(.question) { early = (segment.id, words) }
+    }
+
+    /// Keeps what was said earlier within reach without sending all of it every time. The lines wait when this fails.
+    private func updateNotes() {
+        guard notesTask == nil, !unnoted.isEmpty else { return }
+        let lines = unnoted, before = notes, assistant = assistant
+        notesTask = Task { [weak self] in
+            let result = try? await assistant.updateNotes(before, adding: lines)
+            guard let self, !Task.isCancelled else { return }
+            self.notesTask = nil
+            guard let result, !result.value.isEmpty else { return }
+            self.notes = result.value
+            let done = Set(lines.map(\.id))
+            self.unnoted.removeAll { done.contains($0.id) }
+            self.delegate?.assistance(self, didUse: result.usage)
         }
     }
 
@@ -107,24 +199,29 @@ public final class AssistanceCoordinator {
     public func stop() {
         generation += 1
         task?.cancel()
+        pauseTask?.cancel()
+        notesTask?.cancel()
+        notesTask = nil
         finishRun()
     }
 
     // MARK: - Work
 
-    private func startAutomatically(_ reason: TriggerReason) {
+    @discardableResult
+    private func startAutomatically(_ reason: TriggerReason) -> Bool {
         guard now() >= quietUntil, now().timeIntervalSince(lastRun) >= Self.shortestGap else {
             hasNewSpeech = true
-            return
+            return false
         }
         switch runningReason {
         case nil: break
         case .cadence where reason != .cadence: break
         default:
             hasNewSpeech = true
-            return
+            return false
         }
         start(reason)
+        return true
     }
 
     private func start(_ reason: TriggerReason) {
@@ -145,18 +242,24 @@ public final class AssistanceCoordinator {
             contextRevision: revision,
             reason: reason,
             transcript: spoken,
+            agenda: agenda,
+            notes: notes,
+            language: language,
             guidance: guidance,
             userName: userName
         )
-        // The last few things said are what memory should be about.
-        let query = spoken.suffix(4).map(\.text).joined(separator: " ")
+        // The last few things said are what memory should be about. Notes are often in the user's own language, so a
+        // translation of a line finds what the line itself can't.
+        let query = spoken.suffix(4).flatMap { [$0.text, $0.translation].compactMap { $0 } }.joined(separator: " ")
 
         task = Task { [weak self] in
             do {
                 var request = base
                 if !query.isEmpty { request.memory = await findMemory(query) }
                 try Task.checkCancellation()
-                let result = try await assistant.suggest(request)
+                let result = try await assistant.suggest(request) { [weak self] card in
+                    await self?.showBeginning(card, generation: current)
+                }
                 self?.succeed(result, generation: current)
             } catch is CancellationError {
                 // Whatever cancelled this has already taken over.
@@ -164,6 +267,11 @@ public final class AssistanceCoordinator {
                 self?.fail(error, generation: current)
             }
         }
+    }
+
+    private func showBeginning(_ card: SuggestionCard, generation: Int) {
+        guard generation == self.generation else { return }
+        delegate?.assistance(self, didSuggest: card)
     }
 
     private func succeed(_ result: Billed<SuggestionCard>, generation: Int) {
@@ -197,7 +305,7 @@ public final class AssistanceCoordinator {
 
     /// What the user has written about this kind of meeting.
     public var guidance: String {
-        var parts = [instructions]
+        var parts = [profile.text(for: userName), instructions]
         let others = speakerProfiles.filter { $0.name.caseInsensitiveCompare(userName) != .orderedSame && !$0.aliases.contains("You") }
         if !others.isEmpty {
             parts.append("People who may be in the meeting:\n" + others.map { profile in
@@ -227,21 +335,40 @@ public final class AssistanceCoordinator {
             .suffix(40).joined(separator: " ")
     }
 
+    nonisolated static func words(in text: String) -> [Substring] {
+        text.lowercased().split { !$0.isLetter && !$0.isNumber }
+    }
+
     nonisolated public static func detectQuestion(in text: String) -> Bool {
         let spoken = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if spoken.hasSuffix("?") { return true }
-        let openings = [
-            "what ", "what's ", "how ", "why ", "when ", "where ", "who ", "which ", "can you ", "could you ",
-            "should we ", "is there ", "are we ", "do we ", "do you ", "would you ", "have you "
-        ]
-        return openings.contains { spoken.hasPrefix($0) }
+        // Latin, Chinese and Japanese, and Arabic. The transcription services write these.
+        if let last = spoken.last, "?？؟".contains(last) { return true }
+        return questionOpenings.contains { spoken.hasPrefix($0) }
     }
+
+    /// For services that leave the question mark out. Only openings that seldom begin a statement.
+    nonisolated private static let questionOpenings = [
+        // English
+        "what ", "what's ", "how ", "why ", "when ", "where ", "who ", "which ", "can you ", "could you ",
+        "should we ", "is there ", "are we ", "do we ", "do you ", "would you ", "have you ",
+        // German
+        "was ist ", "was sind ", "wie ", "warum ", "wieso ", "wer ", "welche ", "können wir ", "können sie ", "kannst du ",
+        "gibt es ", "haben wir ", "haben sie ", "sollen wir ",
+        // French
+        "est-ce ", "qu'est-ce ", "pourquoi ", "comment ", "combien ", "pouvez-vous ", "peux-tu ", "avez-vous ",
+        // Spanish and Portuguese
+        "¿", "qué ", "por qué ", "cómo ", "cuándo ", "cuánto ", "dónde ", "quién ", "por que ", "quando ", "quanto ", "podemos ",
+        // Italian and Dutch
+        "perché ", "come mai ", "quando ", "potete ", "wat ", "hoe ", "waarom ", "wanneer ", "kunnen we ", "kun je "
+    ]
 
     nonisolated public static func detectDecision(in text: String) -> Bool {
         let spoken = text.lowercased()
         let phrases = [
             "we decided", "let's agree", "i agree", "we will go with", "we'll go with", "action item",
-            "i will handle", "i'll handle", "let's commit to", "the plan is"
+            "i will handle", "i'll handle", "let's commit to", "the plan is",
+            "wir haben entschieden", "wir machen das so", "einverstanden", "on a décidé", "nous avons décidé", "d'accord, on",
+            "hemos decidido", "de acuerdo, vamos", "decidimos", "abbiamo deciso", "we hebben besloten"
         ]
         return phrases.contains { spoken.contains($0) }
     }

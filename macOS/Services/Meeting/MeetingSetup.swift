@@ -65,7 +65,9 @@ public struct MeetingSetup {
             transcriptionProblem: problem,
             vocabulary: vocabulary,
             speakerProfiles: profiles,
-            findMemory: memory.finder(for: space.id, facts: store.getMemoryFacts(for: space.id))
+            findMemory: memory.finder(for: space.id, facts: store.getMemoryFacts(for: space.id)) {
+                PastMeetings.passages(in: store, spaceId: space.id)
+            }
         )
     }
 

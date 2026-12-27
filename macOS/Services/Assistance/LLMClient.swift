@@ -92,6 +92,7 @@ struct LLMClient: Sendable {
 
     static let defaultCustomEndpoint = "http://localhost:11434/v1/chat/completions"
 
+    /// - Parameter onText: Gets the text so far each time more arrives. Without it the answer comes in one piece.
     func complete(
         model: String,
         system: String,
@@ -99,17 +100,32 @@ struct LLMClient: Sendable {
         schema: LLMSchema? = nil,
         maxTokens: Int,
         timeout: TimeInterval,
-        series: String? = nil
+        series: String? = nil,
+        onText: (@Sendable (String) async -> Void)? = nil
     ) async throws -> LLMReply {
         let request = try makeRequest(
-            model: model, system: system, messages: messages,
-            schema: schema, maxTokens: maxTokens, timeout: timeout, series: series
+            model: model, system: system, messages: messages, schema: schema,
+            maxTokens: maxTokens, timeout: timeout, series: series, streams: onText != nil
         )
 
-        let data: Data
+        let json: [String: Any]
         let response: URLResponse
         do {
-            (data, response) = try await session.data(for: request)
+            if let onText {
+                let bytes: URLSession.AsyncBytes
+                (bytes, response) = try await session.bytes(for: request)
+                var stream = LLMStream()
+                for try await line in bytes.lines {
+                    if stream.read(line) { await onText(stream.text) }
+                    if stream.isDone { break }
+                }
+                try Task.checkCancellation()
+                json = stream.json
+            } else {
+                let data: Data
+                (data, response) = try await session.data(for: request)
+                json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+            }
         } catch let error as URLError where error.code == .cancelled {
             throw CancellationError()
         } catch let error as URLError {
@@ -117,7 +133,6 @@ struct LLMClient: Sendable {
         }
 
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
         // OpenRouter can report a provider's failure inside a 200 answer.
         guard (200...299).contains(status), json["error"] == nil else {
             throw failure(status: Self.errorCode(in: json) ?? status, detail: Self.errorDetail(in: json), model: model)
@@ -136,7 +151,8 @@ struct LLMClient: Sendable {
         schema: LLMSchema?,
         maxTokens: Int,
         timeout: TimeInterval,
-        series: String? = nil
+        series: String? = nil,
+        streams: Bool = false
     ) throws -> URLRequest {
         if let blockedBySpace { throw LLMError.notAllowed(provider, space: blockedBySpace) }
         guard !model.isEmpty else { throw LLMError.missingModel }
@@ -159,6 +175,7 @@ struct LLMClient: Sendable {
         let instructions: Any = marksRepeats ? [Self.repeated(system)] : system
         // No temperature: current Claude and GPT models refuse the request when it is set.
         var body: [String: Any] = ["model": model]
+        if streams { body["stream"] = true }
 
         if provider == .anthropic {
             request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
@@ -172,6 +189,7 @@ struct LLMClient: Sendable {
         } else {
             if !apiKey.isEmpty { request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization") }
             body["messages"] = [["role": "system", "content": instructions] as [String: Any]] + conversation
+            if streams { body["stream_options"] = ["include_usage": true] }
             body[provider == .openai ? "max_completion_tokens" : "max_tokens"] = maxTokens
             if let schema {
                 body["response_format"] = [

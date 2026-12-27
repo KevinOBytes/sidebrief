@@ -17,6 +17,13 @@ or meeting content belong here.
 - **Audio exists only encrypted.** Playback and export decrypt pieces in memory. The one unencrypted file is a WAV the user
   exports.
 - **Track IDs start with `mic-` or `system-`**, because a saved piece keeps only the ID, and playback has to know the side.
+- **The evidence comes before the response** in `SuggestionAnswer.schema`. Models answer in that order, so the response can be
+  shown while the rest is being written, with its quotes already checked. Don't move it back.
+- **No voice matching on the Mac.** Comparing pitch and five frequency bands gave two people with similar voices one name.
+  ElevenLabs labels speakers; the other services show "Others". A wrong name is worse than none.
+- **The agenda is material, not an instruction.** It can come from someone else's calendar invitation, so it never goes into
+  the system prompt. The user's profile and the space's instructions do.
+- **Echoes are found by words and time** (`EchoFilter`), and only left out of the transcript. The recording keeps them.
 - **Memory is opt-in per space.** Found sources are offered, never connected automatically.
 - **Sync is one-way and keeps ids only.** The outbox never holds content. An entry leaves it only after the server
   confirmed it, and a newer change gets a new entry, so a slow answer can't clear it. Audio is never sent.
@@ -34,7 +41,9 @@ or meeting content belong here.
 
 - Current Claude and GPT models refuse requests that set `temperature`. Claude can send thinking before its answer, so read
   the last text block.
-- ElevenLabs accepts audio only after `session_started`, and needs `commit: true` to return the last words.
+- ElevenLabs accepts audio only after `session_started`, and needs `commit: true` to return the last words. Speaker labels
+  need `scribe_v3_live` with `diarize=true`, and arrive in a message of their own after the words. The numbering starts again
+  in a new session.
 - A closure written inside a `@MainActor` type is main-actor code in Swift 6. Handed to an audio tap or to
   `SFSpeechRecognizer.requestAuthorization`, it stops the app. Keep those callbacks in types without an actor.
 - `AVAudioPlayerNode` raises an exception for a buffer whose format differs from its connection.

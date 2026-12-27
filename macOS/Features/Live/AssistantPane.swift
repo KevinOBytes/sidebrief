@@ -50,36 +50,73 @@ struct AssistantPane: View {
     }
 }
 
-/// The newest suggestion. It stays still while the pointer is on it, so it can't change while it is being read.
-struct LatestSuggestion: View {
-    let latest: SuggestionCard
-    let size: CGFloat
-    @State private var held: SuggestionCard?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let held, held.id != latest.id {
-                Button("New suggestion ready", systemImage: "arrow.up") { self.held = latest }
-                    .controlSize(.small)
-            }
-            SuggestionView(card: held ?? latest, size: size)
+/// Decides when a new suggestion may take the place of the one on the screen, so that text doesn't change while it is read.
+enum ReadingTime {
+    /// How long the new card still has to wait.
+    static func left(before new: SuggestionCard, replaces shown: SuggestionCard, shownFor seconds: TimeInterval) -> TimeInterval {
+        switch new.triggerReason {
+        case _ where new.id == shown.id: 0
+        // The user asked for this one.
+        case .shortcut: 0
+        case .question, .decision, .chat: max(0, 8 - seconds)
+        case .cadence: max(0, 20 - seconds)
         }
-        .contentShape(.rect)
-        .onHover { isInside in held = isInside ? (held ?? latest) : nil }
     }
 }
 
+/// The newest suggestion, once there was time to read the one before. It also stays still while the pointer is on it.
+struct LatestSuggestion: View {
+    let latest: SuggestionCard
+    let size: CGFloat
+    @State private var shown: SuggestionCard?
+    @State private var shownSince = Date()
+    @State private var isPointerInside = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let shown, shown.id != latest.id {
+                Button("New suggestion ready", systemImage: "arrow.up") { show(latest) }
+                    .controlSize(.small)
+            }
+            SuggestionView(card: shown ?? latest, size: size)
+        }
+        .contentShape(.rect)
+        .onHover { isPointerInside = $0 }
+        .onChange(of: latest, initial: true) {
+            // The rest of the same card belongs to what is being read.
+            if shown == nil || latest.triggerReason == .shortcut {
+                show(latest)
+            } else if shown?.id == latest.id {
+                shown = latest
+            }
+        }
+        .task(id: "\(latest.id) \(isPointerInside)") {
+            guard !isPointerInside, let shown, shown.id != latest.id else { return }
+            let wait = ReadingTime.left(before: latest, replaces: shown, shownFor: Date().timeIntervalSince(shownSince))
+            try? await Task.sleep(for: .seconds(wait))
+            if !Task.isCancelled { show(latest) }
+        }
+    }
+
+    private func show(_ card: SuggestionCard) {
+        if shown?.id != card.id { shownSince = Date() }
+        shown = card
+    }
+}
+
+/// One response to say, big enough to read at a glance. Everything else opens when it is wanted.
 struct SuggestionView: View {
     @EnvironmentObject private var live: LiveMeeting
     let card: SuggestionCard
     let size: CGFloat
+    @State private var showsMore = false
 
     private var isPinned: Bool { live.pinnedSuggestion?.id == card.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(card.detectedTopicOrQuestion).foregroundStyle(.quiet)
+                Text(card.detectedTopicOrQuestion).foregroundStyle(.quiet).lineLimit(2)
                 Spacer()
                 Button(isPinned ? "Unpin" : "Pin", systemImage: isPinned ? "pin.slash" : "pin") {
                     live.pin(isPinned ? nil : card)
@@ -89,39 +126,70 @@ struct SuggestionView: View {
                 .help(isPinned ? "Unpin" : "Keep this one while new ones arrive")
             }
 
-            option(card.primaryResponse, size: size + 1, weight: .medium)
-            ForEach(card.alternatives) { option($0, size: size, weight: .regular) }
+            words(card.primaryResponse, size: size + 3, weight: .medium)
 
             if let note = card.uncertaintyNote {
                 Label(note, systemImage: "questionmark.circle")
                     .font(.callout)
                     .foregroundStyle(.caution)
+                    .fixedSize(horizontal: false, vertical: true)
             }
+            Text(basis).font(.callout).foregroundStyle(.quiet).lineLimit(2)
 
-            evidence("From your memory", card.evidenceQuotes.filter { $0.sourceUrl != nil })
-            evidence("From this discussion", card.evidenceQuotes.filter { $0.sourceUrl == nil })
-            if card.evidenceQuotes.isEmpty, card.evidenceCategory == .inference {
-                Text("The model's own idea, without a source.").font(.callout).foregroundStyle(.quiet)
-            }
-
-            if !card.suggestedFollowUps.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("You could ask").font(.callout.weight(.semibold)).foregroundStyle(.quiet)
-                    ForEach(card.suggestedFollowUps, id: \.self) { Text($0) }
+            if hasMore {
+                DisclosureGroup("More", isExpanded: $showsMore) {
+                    VStack(alignment: .leading, spacing: 14) {
+                        ForEach(card.alternatives) { option in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(option.label).font(.callout.weight(.semibold)).foregroundStyle(.quiet)
+                                words(option, size: size, weight: .regular)
+                            }
+                        }
+                        if !card.suggestedFollowUps.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("You could ask").font(.callout.weight(.semibold)).foregroundStyle(.quiet)
+                                ForEach(card.suggestedFollowUps, id: \.self) { Text($0) }
+                            }
+                        }
+                        evidence("From your memory", card.evidenceQuotes.filter { $0.sourceUrl != nil })
+                        evidence("From this discussion", card.evidenceQuotes.filter { $0.sourceUrl == nil })
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 8)
                 }
             }
         }
         .textSelection(.enabled)
     }
 
-    private func option(_ response: SuggestionAlternative, size: CGFloat, weight: Font.Weight) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(response.label).font(.callout.weight(.semibold)).foregroundStyle(.quiet)
+    private var hasMore: Bool {
+        !card.alternatives.isEmpty || !card.suggestedFollowUps.isEmpty || !card.evidenceQuotes.isEmpty
+    }
+
+    /// What the response rests on, in one line.
+    private var basis: String {
+        let sources = card.evidenceQuotes.filter { $0.sourceUrl != nil }.map(\.sourceTitle)
+        if let first = sources.first {
+            let others = Set(sources).count - 1
+            return "From \(first)" + (others > 0 ? " and \(others) more" : "")
+        }
+        return card.evidenceQuotes.isEmpty ? "The model's own idea, without a source." : "From this discussion"
+    }
+
+    private func words(_ response: SuggestionAlternative, size: CGFloat, weight: Font.Weight) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             Text(response.text)
                 .font(.system(size: size, weight: weight))
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
                 .help(response.rationale ?? "")
+            if let translation = response.translation {
+                Text(translation)
+                    .font(.system(size: size - 2))
+                    .foregroundStyle(.translated)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel("Translation: \(translation)")
+            }
         }
     }
 
@@ -129,17 +197,14 @@ struct SuggestionView: View {
     @ViewBuilder
     private func evidence(_ title: String, _ quotes: [EvidenceQuote]) -> some View {
         if !quotes.isEmpty {
-            DisclosureGroup(title) {
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(quotes) { quote in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(quote.sourceTitle).fontWeight(.semibold)
-                            Text("\u{201C}\(quote.snippet)\u{201D}").foregroundStyle(.quiet)
-                        }
+            VStack(alignment: .leading, spacing: 6) {
+                Text(title).fontWeight(.semibold).foregroundStyle(.quiet)
+                ForEach(quotes) { quote in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(quote.sourceTitle).fontWeight(.medium)
+                        Text("\u{201C}\(quote.snippet)\u{201D}").foregroundStyle(.quiet)
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 6)
             }
             .font(.callout)
         }
@@ -191,6 +256,12 @@ struct ChatPane: View {
                         }
                         .id(message.id)
                     }
+                    if let partial = live.partialAnswer {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Answer").font(.callout.weight(.semibold)).foregroundStyle(.quiet)
+                            Text(partial)
+                        }
+                    }
                     if live.isAnswering { ProgressView().controlSize(.small).accessibilityLabel("Answering") }
                     if let error = live.chatError {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.caution)
@@ -201,6 +272,7 @@ struct ChatPane: View {
                 .padding(16)
             }
             .onChange(of: live.chat.count) { withAnimation { proxy.scrollTo("end", anchor: .bottom) } }
+            .onChange(of: live.partialAnswer) { proxy.scrollTo("end", anchor: .bottom) }
             .onChange(of: live.chatError) { proxy.scrollTo("end", anchor: .bottom) }
         }
         .frame(maxHeight: shrinksWhenEmpty ? 280 : .infinity)

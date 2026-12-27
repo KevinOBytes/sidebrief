@@ -56,6 +56,51 @@ struct AssistanceCoordinatorTests {
         assistance.stop()
     }
 
+    @Test("A question is answered when the person pauses, and the finished line doesn't cost a second request")
+    func answersEarly() async {
+        let requests = Requests(), clock = Clock()
+        let assistance = coordinator(requests, clock, key: "early")
+        assistance.handleProvisionalSegment(line("When can you ship the export", track: "system-m", at: 0, id: "q", isProvisional: true))
+        assistance.handleProvisionalSegment(line("When can you ship the export button?", track: "system-m", at: 0, id: "q", isProvisional: true))
+        #expect(await settle(requests, at: 1))
+        assistance.handleCommittedSegment(line("When can you ship the export button", track: "system-m", at: 0, id: "q"))
+        #expect(await settle(requests, at: 1))
+
+        // A word that changed can change the answer.
+        clock.now += 20
+        assistance.handleProvisionalSegment(line("When can you skip the search page?", track: "system-m", at: 1, id: "r", isProvisional: true))
+        #expect(await settle(requests, at: 2))
+        assistance.handleCommittedSegment(line("When can you ship the search page?", track: "system-m", at: 1, id: "r"))
+        #expect(await settle(requests, at: 3))
+        assistance.stop()
+    }
+
+    @Test("The user's own questions don't ask for help")
+    func ignoresTheUser() async {
+        let requests = Requests()
+        let assistance = coordinator(requests, Clock(), key: "own")
+        assistance.handleCommittedSegment(line("When can you ship the export button?", track: "mic-m", at: 0, speaker: "You"))
+        assistance.checkPeriodicCadence()
+        #expect(await settle(requests, at: 0))
+        #expect(assistance.transcript.count == 1)
+    }
+
+    @Test("Names, translations and removed lines reach what the assistant reads")
+    func followsTheTranscript() {
+        let assistance = coordinator(Requests(), Clock(), key: "follow")
+        assistance.handleCommittedSegment(line("Yes", track: "system-m", at: 0, id: "a", speaker: "Others"))
+        assistance.replace("a", with: [line("Yes", track: "system-m", at: 0, id: "a"), line("No", track: "system-m", at: 1, id: "b", speaker: "Speaker 2")])
+        assistance.renameSpeaker("Speaker 2", to: "Dana")
+        #expect(assistance.transcript.map(\.speakerLabel) == ["Speaker 1", "Dana"])
+        assistance.remove(["a"])
+        #expect(assistance.transcript.map(\.id) == ["b"])
+    }
+
+    @Test("Questions are noticed in other languages", arguments: ["Wann ist das fertig?", "什么时候完成？", "متى ننتهي؟", "¿Cuándo terminamos", "Warum dauert das"])
+    func noticesQuestions(text: String) {
+        #expect(AssistanceCoordinator.detectQuestion(in: text))
+    }
+
     @Test("Old lines go in steps, so requests keep the same beginning")
     func trimsInSteps() {
         let assistance = coordinator(Requests(), Clock(), key: "steps")

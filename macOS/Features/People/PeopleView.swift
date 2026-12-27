@@ -1,7 +1,7 @@
 import AVFoundation
 import SwiftUI
 
-/// The people Sidebrief knows, and whose voices it can recognize.
+/// The people Sidebrief knows. What is written about them helps the assistant.
 struct PeopleView: View {
     @EnvironmentObject private var model: AppModel
     @State private var people: [SpeakerProfile] = []
@@ -11,9 +11,9 @@ struct PeopleView: View {
     var body: some View {
         Page(
             title: "People",
-            about: "Name a speaker in a transcript, and Sidebrief keeps a voice sample to recognize that person in this space. Voices are compared on this Mac. The match is a guess, so check names that matter."
+            about: "Who you meet in this space. The assistant uses their role and your notes when it helps you. Name a speaker in a transcript to add that person here."
         ) {
-            RowGroup(model.spaces.count > 1 ? "People in \(model.activeSpace.name)" : "Names and voices") {
+            RowGroup(model.spaces.count > 1 ? "People in \(model.activeSpace.name)" : "Names and notes") {
                 ForEach(people) { person in
                     HStack(spacing: 12) {
                         Initials(name: person.name)
@@ -50,8 +50,7 @@ struct PeopleView: View {
 
     private func details(_ person: SpeakerProfile) -> String {
         let role = [person.roleOrTitle, person.organization].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")
-        let voice = person.voiceprint == nil ? "Voice not known" : "Voice known"
-        return role.isEmpty ? voice : "\(role). \(voice)"
+        return role.isEmpty ? person.notesOrContext ?? "No details yet" : role
     }
 }
 
@@ -103,7 +102,6 @@ private struct PersonEditor: View {
     }
 
     private func finish() {
-        SpeakerDiarizationService.shared.refreshKnownProfiles(spaceId: model.activeSpace.id)
         dismiss()
     }
 

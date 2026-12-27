@@ -54,7 +54,7 @@ private struct SpaceEditor: View {
             } header: {
                 Text("Instructions")
             } footer: {
-                Text("What the assistant should know about you and these meetings, and how it should answer.").footnote()
+                Text("What the assistant should know about these meetings, and how it should answer. What is true in every meeting belongs in About you.").footnote()
             }
             Section("Services this space may use") {
                 ForEach(Self.providers, id: \.0) { id, name in

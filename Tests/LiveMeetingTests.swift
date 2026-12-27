@@ -169,11 +169,68 @@ struct LiveMeetingTests {
         let first = try #require(live.suggestion)
         #expect(first.primaryResponse.text == "We start Monday.")
         #expect(live.usage.estimatedCostUSD >= 0.01)
+        #expect(store.getSuggestions(meetingId: id).map(\.id) == [first.id])
 
         live.pin(first)
         live.requestHelp()
         #expect(await eventually { live.suggestion?.id != first.id })
         #expect(live.pinnedSuggestion?.id == first.id)
+        await live.stop()
+    }
+
+    @Test("Speaker names reach the screen, the database and the user's own names")
+    func namesSpeakers() async throws {
+        let transcriber = LateTranscriber()
+        let live = LiveMeeting(audio: FakeAudio(), store: store)
+        await live.start(setup(transcriber))
+        let id = try #require(live.meeting?.id)
+        let track = "system-\(id)"
+        transcriber.input.yield(.committed(segment: line("Is it done? Almost.", track: track, at: 100, id: "one", speaker: "Others")))
+        transcriber.input.yield(.relabeled(segmentId: "one", segments: [
+            line("Is it done?", track: track, at: 100, id: "one"), line("Almost.", track: track, at: 900, id: "two", speaker: "Speaker 2")
+        ]))
+        #expect(await eventually { live.segments.count == 2 })
+        live.renameSpeaker("Speaker 2", to: "Dana")
+        transcriber.input.yield(.speakersMerged(from: "Speaker 1", into: "Speaker 2"))
+        #expect(await eventually { live.segments.map(\.speakerLabel) == ["Dana", "Dana"] })
+        #expect(store.getTranscriptSegments(meetingId: id).map(\.speakerLabel) == ["Dana", "Dana"])
+        await live.stop()
+    }
+
+    @Test("What the microphone hears from the loudspeakers isn't the user's own line")
+    func leavesOutEchoes() async throws {
+        let transcriber = LateTranscriber()
+        let live = LiveMeeting(audio: FakeAudio(), store: store)
+        await live.start(setup(transcriber))
+        let id = try #require(live.meeting?.id)
+        let mic = "mic-\(id)", system = "system-\(id)"
+        // Once the echo is finished first, and once the original is.
+        transcriber.input.yield(.committed(segment: line("we could ship the button on Friday", track: mic, at: 1_100, speaker: "You")))
+        transcriber.input.yield(.committed(segment: line("We could ship the button on Friday.", track: system, at: 1_000)))
+        transcriber.input.yield(.committed(segment: line("And the search page in March", track: system, at: 5_000)))
+        transcriber.input.yield(.committed(segment: line("and the search page in march", track: mic, at: 5_100, speaker: "You")))
+        transcriber.input.yield(.committed(segment: line("I would rather wait for the tests", track: mic, at: 9_000, speaker: "You")))
+        #expect(await eventually { live.segments.last?.text == "I would rather wait for the tests" })
+        #expect(live.segments.map(\.speakerLabel) == ["Speaker 1", "Speaker 1", "You"])
+        #expect(store.getTranscriptSegments(meetingId: id).count == 3)
+        #expect(live.problems[.echo] != nil)
+        await live.stop()
+        #expect(live.problems[.echo] == nil)
+    }
+
+    @Test("Each side of the call shows its own transcription problem")
+    func separatesProblems() async throws {
+        let transcriber = LateTranscriber()
+        let live = LiveMeeting(audio: FakeAudio(), store: store)
+        await live.start(setup(transcriber))
+        let id = try #require(live.meeting?.id)
+        transcriber.input.yield(.error(trackId: "system-\(id)", message: "Lost."))
+        #expect(await eventually { live.problems[.transcription]?.contains("other people") == true })
+        transcriber.input.yield(.started(trackId: "mic-\(id)"))
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(live.problems[.transcription] != nil)
+        transcriber.input.yield(.started(trackId: "system-\(id)"))
+        #expect(await eventually { live.problems[.transcription] == nil })
         await live.stop()
     }
 
@@ -184,6 +241,10 @@ struct LiveMeetingTests {
         live.ask("When?")
         #expect(await eventually { live.chat.count == 2 && !live.isAnswering })
         #expect(live.chat.last?.text == "On Friday.")
+        #expect(live.partialAnswer == nil)
+        // Kept with the meeting, and gone with it.
+        let id = live.meeting?.id ?? ""
+        #expect(store.getChat(meetingId: id).map(\.text) == ["When?", "On Friday."])
         await live.stop()
         _ = LLMStub.session(key: "live-ask", reply: .init(status: 402, body: "{}"))
         live.ask("And now?")
@@ -359,6 +420,18 @@ struct SettingsTests {
         let fact = MemoryFact(spaceId: "work", key: "Tone", value: "Keep answers short", isPinned: true)
         let found = await memory.finder(for: "work", facts: [fact])("When does the export button ship?")
         #expect(found.map(\.kind) == [.facts, .notes])
+
+        let store = LocalDatabaseStore(
+            databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent("\(suite).sqlite")
+        )
+        for (id, space) in [("a", "work"), ("b", "home")] {
+            store.saveMeeting(Meeting(id: id, spaceId: space, title: "Budget \(space)", state: .completed))
+            store.saveSummary(MeetingSummary(meetingId: id, overview: "The travel budget is frozen until June."))
+        }
+        let past = await memory.finder(for: "work", facts: []) { PastMeetings.passages(in: store, spaceId: "work") }("Is the travel budget frozen?")
+        #expect(past.map(\.kind) == [.meetings])
+        #expect(past.first?.title.hasPrefix("Budget work") == true)
+
         let other = await memory.finder(for: "home", facts: [])("When does the export button ship?")
         #expect(other.isEmpty)
     }

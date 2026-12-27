@@ -29,6 +29,38 @@ struct TranscriptAssembler {
         }
     }
 
+    /// Puts the lines that name the speakers in the place of the finished line they came from.
+    /// Returns them with the user's own names for those speakers.
+    mutating func replace(_ id: String, with lines: [TranscriptSegment]) -> [TranscriptSegment] {
+        guard let index = segments.firstIndex(where: { $0.id == id }) else { return [] }
+        let old = segments[index]
+        let named = lines.map { line in
+            var line = line
+            line.speakerLabel = names[line.speakerLabel] ?? line.speakerLabel
+            // A translation of the whole line fits only when the line stayed whole.
+            if lines.count == 1 { line.translation = old.translation }
+            return line
+        }
+        segments.replaceSubrange(index...index, with: named)
+        return named
+    }
+
+    /// Joins two labels of the same person. A name the user gave to either of them is kept.
+    /// Returns the label that changed and the one that took its place.
+    mutating func merge(_ from: String, into: String) -> (from: String, into: String) {
+        let old = names[from] ?? from, new = names[into] ?? into
+        let keepsOld = names[from] != nil && names[into] == nil
+        let change = keepsOld ? (from: new, into: old) : (from: old, into: new)
+        if change.from != change.into { rename(change.from, to: change.into) }
+        names[from] = change.into
+        names[into] = change.into
+        return change
+    }
+
+    mutating func remove(_ ids: [String]) {
+        segments.removeAll { ids.contains($0.id) }
+    }
+
     mutating func setTranslation(_ text: String, for id: String) -> TranscriptSegment? {
         guard let index = segments.firstIndex(where: { $0.id == id }) else { return nil }
         segments[index].translation = text
