@@ -86,8 +86,9 @@ public final class AppModel: ObservableObject {
     public func startMeeting(title: String = "", agenda: String = "") {
         guard !live.isActive else { return }
         section = .live
+        // Recording never waits for the memory. What was read before is searched until the new notes are in.
+        if !memory.isLoading { memory.reload() }
         Task {
-            await memory.reload().value
             await live.start(.current(space: activeSpace, title: title, agenda: agenda, store: store, memory: memory))
         }
     }

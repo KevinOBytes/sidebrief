@@ -199,7 +199,6 @@ struct TranslationPicker: View {
 private struct LiveHeader: View {
     @EnvironmentObject private var live: LiveMeeting
     @State private var title = ""
-    @State private var showsCost = false
 
     var body: some View {
         HStack(spacing: 16) {
@@ -208,7 +207,7 @@ private struct LiveHeader: View {
                 .foregroundStyle(statusColor)
                 .symbolEffect(.pulse, isActive: live.phase == .recording)
                 .accessibilityLabel(status)
-            Text(live.phase == .idle ? "Finished" : MeetingFormat.duration(live.elapsed))
+            ElapsedTime(meters: live.meters, isFinished: live.phase == .idle)
                 .monospacedDigit()
                 .foregroundStyle(.quiet)
             TextField("Title", text: $title)
@@ -216,23 +215,9 @@ private struct LiveHeader: View {
                 .font(.headline)
                 .onSubmit { live.rename(title: title) }
                 .frame(maxWidth: .infinity)
-            if live.isActive {
-                LevelMeter(
-                    name: "Your microphone", icon: "mic.fill",
-                    level: live.levels[.microphone]?.linearLevel ?? 0, hasProblem: live.problems[.microphone] != nil
-                )
-                LevelMeter(
-                    name: "The other people", icon: "speaker.wave.2.fill",
-                    level: live.levels[.systemAudio]?.linearLevel ?? 0, hasProblem: live.problems[.systemAudio] != nil
-                )
-            }
+            if live.isActive { SoundLevels(meters: live.meters, problems: live.problems) }
             TranslationPicker().fixedSize()
-            Button(MeetingFormat.cost(live.usage.estimatedCostUSD, isIncomplete: live.usage.isCostIncomplete)) { showsCost = true }
-                .buttonStyle(.plain)
-                .monospacedDigit()
-                .foregroundStyle(.quiet)
-                .help("What this meeting has cost so far")
-                .popover(isPresented: $showsCost) { CostView(usage: live.usage) }
+            CostButton(meters: live.meters, isActive: live.isActive)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
@@ -259,14 +244,60 @@ private struct LiveHeader: View {
     }
 }
 
+// These observe the meters, so that only they are drawn again when a number changes.
+
+private struct ElapsedTime: View {
+    @ObservedObject var meters: LiveMeters
+    let isFinished: Bool
+
+    var body: some View { Text(isFinished ? "Finished" : MeetingFormat.duration(meters.elapsed)) }
+}
+
+private struct SoundLevels: View {
+    @ObservedObject var meters: LiveMeters
+    let problems: [MeetingProblem: String]
+
+    var body: some View {
+        LevelMeter(
+            name: "Your microphone", icon: "mic.fill",
+            level: meters.levels[.microphone]?.linearLevel ?? 0, hasProblem: problems[.microphone] != nil
+        )
+        LevelMeter(
+            name: "The other people", icon: "speaker.wave.2.fill",
+            level: meters.levels[.systemAudio]?.linearLevel ?? 0, hasProblem: problems[.systemAudio] != nil
+        )
+    }
+}
+
+private struct CostButton: View {
+    @ObservedObject var meters: LiveMeters
+    let isActive: Bool
+    @State private var showsCost = false
+
+    var body: some View {
+        Button(MeetingFormat.cost(meters.usage.estimatedCostUSD, isIncomplete: meters.usage.isCostIncomplete)) { showsCost = true }
+            .buttonStyle(.plain)
+            .monospacedDigit()
+            .foregroundStyle(.quiet)
+            .help("What this meeting has cost so far")
+            .popover(isPresented: $showsCost) {
+                CostView(usage: meters.usage, perHour: isActive ? meters.costPerHour : nil)
+            }
+    }
+}
+
 private struct CostView: View {
     let usage: TokenUsage
+    let perHour: Double?
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 6) {
             GridRow { Text("Requests to the AI model"); Text(usage.queryCount.formatted()) }
             GridRow { Text("Tokens"); Text(usage.totalTokens.formatted()) }
             GridRow { Text("Estimated cost"); Text(MeetingFormat.cost(usage.estimatedCostUSD, isIncomplete: usage.isCostIncomplete)) }
+            if let perHour {
+                GridRow { Text("At this rate, for an hour"); Text(MeetingFormat.cost(perHour, isIncomplete: usage.isCostIncomplete)) }
+            }
             if usage.isCostIncomplete {
                 Text("The price of the chosen model isn't known, so the real cost is higher.")
                     .font(.callout)

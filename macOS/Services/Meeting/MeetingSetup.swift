@@ -88,6 +88,7 @@ public struct MeetingSetup {
             customEndpoint: settings.customEndpoint,
             liveModel: settings.liveModel,
             summaryModel: settings.summaryModel,
+            automaticModel: settings.automaticModel,
             blockedBySpace: isAllowed ? nil : space.name
         )
     }

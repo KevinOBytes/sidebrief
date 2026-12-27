@@ -109,6 +109,39 @@ struct MemorySourceTests {
         }
     }
 
+    @Test("Only files that changed are read again")
+    func readsChangesOnly() async throws {
+        final class Counted: LocalMemorySource, @unchecked Sendable {
+            let folder: URL
+            var read: [String] = []
+            init(_ folder: URL) { self.folder = folder }
+            func files() throws -> [URL] { try NotesMemorySource(location: folder).files() }
+            func passages(in file: URL) throws -> [MemoryPassage] {
+                read.append(file.lastPathComponent)
+                return try NotesMemorySource(location: folder).passages(in: file)
+            }
+        }
+        try await withFolder { folder in
+            let (a, b) = (folder.appendingPathComponent("a.md"), folder.appendingPathComponent("b.md"))
+            try Data("Falcon launches in March".utf8).write(to: a)
+            try Data("Lunch is at noon".utf8).write(to: b)
+            let source = Counted(folder)
+            let first = try await MemoryLibrary.load(source, reusing: nil)
+            let second = try await MemoryLibrary.load(source, reusing: first)
+            #expect(source.read == ["a.md", "b.md"])
+            #expect(second.index.count == 2)
+
+            try Data("Falcon launches in early April".utf8).write(to: a)
+            let third = try await MemoryLibrary.load(source, reusing: second)
+            #expect(source.read == ["a.md", "b.md", "a.md"])
+            #expect(third.index.search("Falcon launches", limit: 5).map(\.text) == ["Falcon launches in early April"])
+
+            try FileManager.default.removeItem(at: a)
+            let fourth = try await MemoryLibrary.load(source, reusing: third)
+            #expect(fourth.index.search("Falcon launches", limit: 5).isEmpty)
+        }
+    }
+
     @Test("A missing source is reported as a failure")
     func reportsMissingSource() async {
         let connection = MemoryConnection(

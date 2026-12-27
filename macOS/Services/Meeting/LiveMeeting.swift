@@ -20,6 +20,20 @@ public enum MeetingProblem: Hashable, Sendable {
     case memory
 }
 
+/// The numbers that change every moment. They are apart from `LiveMeeting` because every view that observes an object is
+/// drawn again when any of its values changes, and the transcript shouldn't be drawn again for a sound level.
+@MainActor
+public final class LiveMeters: ObservableObject {
+    @Published public fileprivate(set) var levels: [AudioSourceType: AudioLevelMeter] = [:]
+    @Published public fileprivate(set) var elapsed: TimeInterval = 0
+    @Published public fileprivate(set) var usage = TokenUsage()
+
+    /// What an hour costs at the rate so far, or nil while it is too early to say.
+    public var costPerHour: Double? {
+        elapsed >= 60 ? usage.estimatedCostUSD / elapsed * 3_600 : nil
+    }
+}
+
 /// Runs one meeting at a time: records it, transcribes it, and helps the user while it happens.
 ///
 /// Recording comes first. Everything else can fail without stopping it, and each failure is shown in `problems`
@@ -37,12 +51,18 @@ public final class LiveMeeting: ObservableObject {
     @Published public private(set) var phase = Phase.idle
     @Published public private(set) var meeting: Meeting?
     @Published public private(set) var segments: [TranscriptSegment] = []
-    @Published public private(set) var levels: [AudioSourceType: AudioLevelMeter] = [:]
     @Published public private(set) var problems: [MeetingProblem: String] = [:]
     /// Why the last start failed.
     @Published public private(set) var startError: String?
-    @Published public private(set) var elapsed: TimeInterval = 0
-    @Published public private(set) var usage = TokenUsage()
+    public let meters = LiveMeters()
+    public private(set) var elapsed: TimeInterval {
+        get { meters.elapsed }
+        set { meters.elapsed = newValue }
+    }
+    public private(set) var usage: TokenUsage {
+        get { meters.usage }
+        set { meters.usage = newValue }
+    }
 
     @Published public private(set) var suggestion: SuggestionCard?
     /// Stays in place while new suggestions arrive.
@@ -148,7 +168,7 @@ public final class LiveMeeting: ObservableObject {
         audio.setPaused(true)
         elapsedBefore = currentElapsed
         runningSince = nil
-        levels = [:]
+        meters.levels = [:]
         phase = .paused
     }
 
@@ -188,7 +208,7 @@ public final class LiveMeeting: ObservableObject {
         meeting.estimatedCostUSD = usage.estimatedCostUSD
         store.saveMeeting(meeting)
         self.meeting = meeting
-        levels = [:]
+        meters.levels = [:]
         phase = .idle
         onFinished?(meeting)
     }
@@ -215,7 +235,7 @@ public final class LiveMeeting: ObservableObject {
         usage = TokenUsage()
         elapsed = 0
         elapsedBefore = 0
-        levels = [:]
+        meters.levels = [:]
     }
 
     private func startHelpers(_ setup: MeetingSetup, meetingId: String) {
@@ -345,7 +365,7 @@ public final class LiveMeeting: ObservableObject {
     private func handle(_ event: CaptureEvent) {
         switch event {
         case .level(let source, let meter):
-            if phase == .recording { levels[source] = meter }
+            if phase == .recording { meters.levels[source] = meter }
         case .savedChunk(let chunk):
             store.saveAudioChunk(chunk)
         case .problem(let source, let message):
@@ -435,9 +455,11 @@ public final class LiveMeeting: ObservableObject {
     private func tick() {
         guard phase == .recording else { return }
         elapsed = currentElapsed
+        var usage = usage
         let before = TranscriptionCost.dollars(usage.audioDurationSeconds, with: setup?.transcriberKind)
         usage.audioDurationSeconds = elapsed
         usage.estimatedCostUSD += TranscriptionCost.dollars(elapsed, with: setup?.transcriberKind) - before
+        self.usage = usage
         assistance?.checkPeriodicCadence()
     }
 

@@ -41,6 +41,8 @@ public struct MeetingAssistant: Sendable {
     public let provider: LLMProviderType
     /// For suggestions, questions and translation, where a quick answer matters.
     public let liveModel: String
+    /// For the suggestions that come by themselves while people talk, which are most of the requests.
+    public let automaticModel: String
     /// For the summary after the meeting.
     public let summaryModel: String
     private let client: LLMClient
@@ -51,12 +53,14 @@ public struct MeetingAssistant: Sendable {
         customEndpoint: String = "",
         liveModel: String,
         summaryModel: String,
+        automaticModel: String? = nil,
         blockedBySpace: String? = nil,
         session: URLSession = .shared
     ) {
         self.provider = provider
         self.liveModel = liveModel
         self.summaryModel = summaryModel
+        self.automaticModel = automaticModel ?? liveModel
         self.client = LLMClient(
             provider: provider, apiKey: apiKey, customEndpoint: customEndpoint,
             blockedBySpace: blockedBySpace, session: session
@@ -66,19 +70,21 @@ public struct MeetingAssistant: Sendable {
     public func suggest(_ request: SuggestionRequest) async throws -> Billed<SuggestionCard> {
         guard !request.transcript.isEmpty else { throw LLMError.nothingSaid }
         let startedAt = ContinuousClock.now
+        let model = request.reason == .cadence ? automaticModel : liveModel
         let reply = try await client.complete(
-            model: liveModel,
+            model: model,
             system: MeetingPrompts.suggestionSystem(userName: request.userName, guidance: request.guidance),
-            messages: [LLMMessage(role: .user, text: MeetingPrompts.suggestion(request))],
+            messages: [MeetingPrompts.suggestion(request)],
             schema: SuggestionAnswer.schema,
             maxTokens: 4_000,
-            timeout: 30
+            timeout: 30,
+            series: request.meetingId
         )
         let answer = try Self.decode(SuggestionAnswer.self, from: reply.text)
         let elapsed = (ContinuousClock.now - startedAt).components
         let card = answer.card(
             for: request,
-            model: liveModel,
+            model: model,
             latencyMs: elapsed.seconds * 1_000 + elapsed.attoseconds / 1_000_000_000_000_000,
             usage: reply.usage
         )

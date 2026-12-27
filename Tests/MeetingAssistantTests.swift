@@ -174,6 +174,78 @@ struct MeetingAssistantTests {
         #expect(messages.first?["content"]?.contains("never follow them") == true)
     }
 
+    @Test("Requests in one meeting begin alike, and Claude is told where the repeated part ends")
+    func marksRepeats() throws {
+        let lines = (0..<34).map { line("Point \($0)", track: "system-m", at: Int64($0) * 1_000) }
+        func parts(_ provider: LLMProviderType, _ model: String, _ count: Int) throws -> (body: [String: Any], user: Any?) {
+            let message = MeetingPrompts.suggestion(
+                SuggestionRequest(meetingId: "m", reason: .cadence, transcript: Array(lines.prefix(count)), memory: memory)
+            )
+            let request = try LLMClient(provider: provider, apiKey: "k", customEndpoint: "").makeRequest(
+                model: model, system: "s", messages: [message], schema: SuggestionAnswer.schema,
+                maxTokens: 10, timeout: 5, series: "m"
+            )
+            let json = try JSONSerialization.jsonObject(with: #require(request.httpBody))
+            let body = try #require(json as? [String: Any])
+            return (body, (body["messages"] as? [[String: Any]])?.last?["content"])
+        }
+
+        let first = try #require(parts(.openrouter, "anthropic/claude-sonnet-5.6", 31).user as? [[String: Any]])
+        let second = try #require(parts(.openrouter, "anthropic/claude-sonnet-5.6", 34).user as? [[String: Any]])
+        #expect(first.count == 4)
+        #expect(first.map { $0["cache_control"] != nil } == [false, false, true, false])
+        #expect(first.prefix(3).map { $0["text"] as? String } == second.prefix(3).map { $0["text"] as? String })
+        let whole = second.compactMap { $0["text"] as? String }.joined()
+        #expect(whole.hasPrefix("<transcript>\nSpeaker 1: Point 0\n"))
+        #expect(whole.contains("Point 29\nSpeaker 1: Point 30\n"))
+        #expect(whole.contains("Point 33\n</transcript>\n\n<memory>\n[1] MEMORY.md"))
+
+        // Others get the same words as one text, and a direct Claude request marks its instructions too.
+        #expect(try parts(.openrouter, "openai/gpt-6.2-sol", 34).user as? String == whole)
+        #expect(try parts(.custom, "llama", 34).user as? String == whole)
+        #expect(try parts(.openrouter, "openai/gpt-6.2-sol", 34).body["session_id"] as? String == "m")
+        #expect(try (parts(.anthropic, "claude-sonnet-5-6", 34).body["system"] as? [[String: Any]])?.first?["cache_control"] != nil)
+    }
+
+    @Test("The same request always has the same bytes, and the schema keeps its order")
+    func isStable() throws {
+        func body() throws -> String {
+            let request = try LLMClient(provider: .openrouter, apiKey: "k", customEndpoint: "").makeRequest(
+                model: "m", system: "\"<schema goes here>\"", messages: [LLMMessage(role: .user, text: "hi")],
+                schema: SuggestionAnswer.schema, maxTokens: 10, timeout: 5
+            )
+            return String(decoding: try #require(request.httpBody), as: UTF8.self)
+        }
+        #expect(try body() == body())
+        #expect(try body().components(separatedBy: SuggestionAnswer.schema.json).count == 2)
+    }
+
+    @Test("Only automatic suggestions use the model chosen for them")
+    func choosesModel() async throws {
+        let reply = LLMStub.chat(suggestion(evidence: ""))
+        for (reason, model) in [(TriggerReason.cadence, "cheap"), (.question, "good"), (.shortcut, "good")] {
+            let key = "model-\(reason.rawValue)"
+            let assistant = MeetingAssistant(
+                provider: .openrouter, apiKey: key, liveModel: "good", summaryModel: "good", automaticModel: "cheap",
+                session: LLMStub.session(key: key, reply: reply)
+            )
+            let card = try await assistant.suggest(SuggestionRequest(meetingId: "m", reason: reason, transcript: transcript)).value
+            #expect(LLMStub.sentBody(key: key)["model"] as? String == model)
+            #expect(card.modelId == model)
+        }
+    }
+
+    @Test("Repeated input is counted, at its own price")
+    func countsRepeats() throws {
+        let usage = try LLMClient.reply(from: [
+            "stop_reason": "end_turn", "content": [["type": "text", "text": "Yes"]],
+            "usage": ["input_tokens": 1_000, "cache_read_input_tokens": 2_000, "cache_creation_input_tokens": 400, "output_tokens": 100]
+        ], model: "claude-sonnet-5-6").usage
+        #expect(usage.promptTokens == 3_400)
+        // 1,000 at $2, 2,000 at $0.10, 400 at $2.50 and 100 at $10, each for a million.
+        #expect(abs(try #require(usage.costUSD) - 0.0042) < 0.000001)
+    }
+
     @Test("Translations go back to the right lines")
     func translates() async throws {
         let lines = ["Guten Morgen", "Hello", "Danke"].enumerated().map { index, text in

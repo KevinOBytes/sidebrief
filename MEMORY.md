@@ -24,6 +24,10 @@ or meeting content belong here.
 - **No server by default.** The old default, `localhost:3100`, is also the address of the Honcho console.
 - **Tests never open live data.** `AppDataLocation` gives every process except the app a temporary folder and an in-memory
   Keychain.
+- **Requests for suggestions begin alike.** Old lines leave the transcript in steps, lines are sent in groups of ten, and the
+  body has sorted keys. The AI service charges less for a beginning it has just read, so text that changes goes last.
+- **Fast-changing numbers live in `LiveMeters`.** A view that observes `LiveMeeting` is drawn again for each of its changes, so
+  levels, the clock and the cost aren't published there.
 - **No GitHub Actions for builds.** The owner builds and tests on his own Mac.
 
 ## Constraints learned the hard way

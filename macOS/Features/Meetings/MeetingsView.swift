@@ -5,6 +5,15 @@ struct MeetingsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
     @State private var spaceId = ""
+    /// What the search found, or nil until it has run.
+    @State private var found: [Meeting]?
+
+    private struct Search: Equatable {
+        let query: String
+        let spaceId: String
+        /// Changes when a meeting is added, renamed or deleted.
+        let titles: [String]
+    }
 
     var body: some View {
         Group {
@@ -22,6 +31,7 @@ struct MeetingsView: View {
             }
         }
         .navigationTitle("Meetings")
+        .task(id: Search(query: query, spaceId: spaceId, titles: model.meetings.map(\.title))) { await search() }
         .onAppear {
             model.reloadMeetings()
             if model.selectedMeetingId == nil { model.selectedMeetingId = model.meetings.first?.id }
@@ -55,8 +65,17 @@ struct MeetingsView: View {
     }
 
     private var shown: [Meeting] {
-        guard !query.isEmpty || !spaceId.isEmpty else { return model.meetings }
-        return model.store.getMeetings(spaceId: spaceId.isEmpty ? nil : spaceId, query: query)
+        query.isEmpty && spaceId.isEmpty ? model.meetings : found ?? model.meetings
+    }
+
+    /// Searches once typing pauses, away from the main thread.
+    private func search() async {
+        guard !query.isEmpty || !spaceId.isEmpty else { return found = nil }
+        if !query.isEmpty { try? await Task.sleep(for: .milliseconds(200)) }
+        guard !Task.isCancelled else { return }
+        let (store, words, space) = (model.store, query, spaceId)
+        let result = await Task.detached { store.getMeetings(spaceId: space.isEmpty ? nil : space, query: words) }.value
+        if !Task.isCancelled { found = result }
     }
 
     private var list: some View {
