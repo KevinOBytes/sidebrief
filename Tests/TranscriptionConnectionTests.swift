@@ -235,6 +235,27 @@ struct TranscriptionConnectionTests {
         #expect(try !#require(adapter.makeRequest(sampleRate: 48_000).url?.absoluteString).contains("diarize"))
     }
 
+    @Test("The check in Settings opens a live session, sends no audio and explains a refusal")
+    func checksKey() async throws {
+        func adapter(_ socket: ScriptedSocket) -> ElevenLabsStreamingSTTAdapter {
+            ElevenLabsStreamingSTTAdapter(apiKey: "key", timing: .init(), connect: { _ in socket })
+        }
+        let good = ScriptedSocket()
+        good.say("session_started")
+        try await adapter(good).check()
+        #expect(good.sent.isEmpty)
+
+        let refused = ScriptedSocket(refusedStatus: 401)
+        refused.drop()
+        await #expect { try await adapter(refused).check() } throws: { $0.localizedDescription.contains("refused the API key") }
+
+        let empty = ScriptedSocket()
+        empty.fail("quota_exceeded")
+        await #expect { try await adapter(empty).check() } throws: { $0.localizedDescription.contains("credit") }
+
+        await #expect(throws: (any Error).self) { try await adapter(ScriptedSocket()).check(within: .milliseconds(20)) }
+    }
+
     @Test("The request names the format, the language and the vocabulary")
     func request() throws {
         let adapter = ElevenLabsStreamingSTTAdapter(apiKey: "secret", languageCode: "de", vocabulary: ["Honcho", "Hermes"])

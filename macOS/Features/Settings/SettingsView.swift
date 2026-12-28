@@ -114,7 +114,10 @@ struct TranscriptionSettings: View {
                 }
                 switch provider {
                 case .appleSpeech: EmptyView()
-                case .elevenlabs: SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: Text("Paste your key"))
+                case .elevenlabs:
+                    SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: Text("Paste your key"))
+                    ConnectionCheck { try await ElevenLabsStreamingSTTAdapter(apiKey: elevenLabsKey).check() }
+                        .disabled(elevenLabsKey.isEmpty)
                 case .whisper: SecureField("OpenAI API key", text: $openAIKey, prompt: Text("Paste your key"))
                 }
             } footer: {
@@ -143,6 +146,7 @@ struct TranscriptionSettings: View {
 }
 
 struct AssistantSettings: View {
+    @EnvironmentObject private var model: AppModel
     @AppStorage(SettingsKey.assistantProvider) private var provider = LLMProviderType.openrouter
     @AppStorage(SettingsKey.customEndpoint) private var endpoint = ""
     @AppStorage(SettingsKey.suggestionInterval) private var interval = 10.0
@@ -183,7 +187,12 @@ struct AssistantSettings: View {
                 Text("Every 20 seconds").tag(20.0)
                 Text("Every minute").tag(60.0)
             }
-            ConnectionCheck()
+            // One short question, which costs next to nothing.
+            ConnectionCheck {
+                let assistant = MeetingSetup.assistant(settings: AppSettings(), space: model.activeSpace)
+                let question = ChatMessage(meetingId: "", sender: .user, text: "Reply with the word ready.")
+                _ = try await assistant.answer(history: [question], transcript: [], memory: [], guidance: "")
+            }
         }
         .formStyle(.grouped)
     }
@@ -249,9 +258,9 @@ private struct ModelPicker: View {
     }
 }
 
-/// Asks the model one short question, so a wrong key shows up here and not in a meeting.
+/// Tries a service, so a wrong key shows up here and not in a meeting.
 struct ConnectionCheck: View {
-    @EnvironmentObject private var model: AppModel
+    let test: @MainActor () async throws -> Void
     @State private var result: String?
     @State private var worked = false
     @State private var isChecking = false
@@ -271,11 +280,9 @@ struct ConnectionCheck: View {
     private func check() {
         isChecking = true
         result = nil
-        let assistant = MeetingSetup.assistant(settings: AppSettings(), space: model.activeSpace)
         Task {
             do {
-                let question = ChatMessage(meetingId: "", sender: .user, text: "Reply with the word ready.")
-                _ = try await assistant.answer(history: [question], transcript: [], memory: [], guidance: "")
+                try await test()
                 worked = true
                 result = "It works."
             } catch {

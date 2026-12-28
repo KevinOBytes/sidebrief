@@ -78,6 +78,41 @@ public final class ElevenLabsStreamingSTTAdapter: TranscriptionServiceProtocol, 
         await connection?.finish()
     }
 
+    struct CheckFailed: LocalizedError, Equatable {
+        let errorDescription: String?
+    }
+
+    /// Opens the same live session that a meeting needs, with speaker labels, and closes it before any audio is sent.
+    /// So it finds a key that exists but may not transcribe, and not only a wrong one.
+    public func check(within limit: Duration = .seconds(10)) async throws {
+        let socket = connect(makeRequest(sampleRate: 48_000, labelsSpeakers: true))
+        let timeout = Task {
+            try await Task.sleep(for: limit)
+            socket.close()
+        }
+        defer {
+            timeout.cancel()
+            socket.close()
+        }
+        while true {
+            let text: String
+            do {
+                text = try await socket.receive()
+            } catch {
+                if let status = socket.refusedStatus, status == 401 || status == 403 {
+                    throw CheckFailed(errorDescription: "ElevenLabs refused the API key. Copy the whole key again, and make sure it may use Speech to Text.")
+                }
+                throw CheckFailed(errorDescription: "ElevenLabs couldn't be reached. \(error.localizedDescription)")
+            }
+            switch ElevenLabsMessage(text) {
+            case .sessionStarted: return
+            case .failure(_, let detail):
+                throw CheckFailed(errorDescription: detail.isEmpty ? "ElevenLabs couldn't start a live session." : detail)
+            default: continue
+            }
+        }
+    }
+
     func makeRequest(sampleRate: Int, labelsSpeakers: Bool = false) -> URLRequest {
         var components = URLComponents(string: "wss://api.elevenlabs.io/v1/speech-to-text/realtime")!
         var items = [
