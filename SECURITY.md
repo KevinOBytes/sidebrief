@@ -16,6 +16,6 @@ Only the [latest release](https://github.com/KevinOBytes/sidebrief/releases/late
 
 - Recordings are encrypted. The local database with transcripts and summaries is not, so turn on FileVault.
 - API keys are kept in the Mac's Keychain.
-- The app is not notarized by Apple. Download it only from this repository's releases.
+- Download the app only from this repository's releases.
 - The optional server in `backend/` can read what is synced to it. Run it over HTTPS with a long, random
   `SIDEBRIEF_API_TOKEN`.

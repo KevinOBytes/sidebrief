@@ -10,10 +10,9 @@ It needs macOS 15 or later on a Mac with Apple silicon.
 
 1. Download `Sidebrief.dmg` from the [latest release](https://github.com/KevinOBytes/sidebrief/releases/latest), open it
    and drag Sidebrief to Applications.
-2. Open Sidebrief. macOS blocks it the first time, because the app is not notarized by Apple.
-3. Open System Settings, Privacy & Security, scroll down and choose Open Anyway. You do this once.
+2. Open Sidebrief. The first time, macOS asks whether to open an app from the internet. Choose Open.
 
-If you would rather not approve a downloaded app, [build it yourself](#build-and-test).
+You can also [build it yourself](#build-and-test).
 
 ## What it does
 
@@ -91,6 +90,20 @@ Use the packaged app to record. macOS gives permissions to an app, not to a prog
 
 The optional server in `backend/` is TypeScript with PostgreSQL. See [STACK.md](STACK.md).
 
+## Publish a release
+
+`./scripts/build_dmg.sh --release` signs the app and the installer, has Apple notarize both, and attaches the approval. It
+stops if a step fails. You need a paid Apple Developer account, and you set up the Mac once:
+
+1. In Xcode, open Settings, Accounts, and sign in. Under Manage Certificates, add a Developer ID Application certificate.
+   Only the Account Holder can do this.
+2. Create an app-specific password at [account.apple.com](https://account.apple.com), then save it in the Keychain. The
+   command asks for the password:
+
+```bash
+xcrun notarytool store-credentials "sidebrief-notary" --apple-id "YOUR_APPLE_ID" --team-id "YOUR_TEAM_ID"
+```
+
 ## Where things are
 
 | Path | Contents |
@@ -114,4 +127,3 @@ instead. Never attach a recording, a transcript or a key.
 
 - Email, Google Drive, Slack and GitHub are not used in meetings.
 - Transcripts and summaries in the local database are not encrypted by Sidebrief. Use FileVault.
-- The app is not notarized by Apple.

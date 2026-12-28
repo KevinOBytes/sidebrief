@@ -34,8 +34,6 @@ Sidebrief is built in Swift 6, SwiftUI, and AppKit specifically for macOS.
 You can download the DMG from GitHub Releases (Apple silicon, macOS 15 or later):
 https://github.com/KevinOBytes/sidebrief/releases/latest
 
-It is not notarized by Apple yet, so macOS asks you to approve it in System Settings the first time.
-
 The source code and architecture documentation are available at:
 https://github.com/KevinOBytes/sidebrief
 
