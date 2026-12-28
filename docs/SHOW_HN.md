@@ -23,29 +23,18 @@ Sidebrief is built in Swift 6, SwiftUI, and AppKit specifically for macOS.
 ### Key Architecture & Invariants
 
 - **Dual-Stream System & Mic Capture:** Uses Apple's ScreenCaptureKit alongside AVFoundation to capture both physical microphone input and macOS system audio as independent, synchronized tracks on a monotonic timeline. No bot joins your Zoom, Teams, or Google Meet calls. Remote speaker audio is downmixed to 16kHz mono in real-time.
-- **Local Authenticated Encryption:** Temporary and finalized audio chunks are authenticated and encrypted using CryptoKit AES-GCM with keys managed in the macOS Keychain. Raw unencrypted audio is never written to disk.
-- **Multi-STT Options (Including On-Device):** Supports macOS native `Speech.framework` (Apple Speech) for 100% on-device, zero-cost, zero-API-key transcription. Also includes streaming adapters for ElevenLabs Scribe v2 (low-latency WebSocket) and Whisper.
-- **Executive Copilot with Strategic Alternatives:** Runs an 8–12 second cadence during substantive speech, with immediate event-driven triggers when a direct question or decision point is detected. Rather than generating a single wall of text, it outputs a concise recommended answer and up to two distinct strategic alternatives (e.g. conservative approach vs. direct pushback).
-- **Offline-First & Neon Sync:** Operates completely offline with an encrypted local SQLite store. When connected, structured metadata, summaries, and transcripts sync to Neon PostgreSQL with pgvector for semantic retrieval across past meetings, email, Slack, and GitHub.
+- **Local Authenticated Encryption:** Temporary and finalized audio chunks are authenticated and encrypted using CryptoKit AES-GCM with keys managed in the macOS Keychain. Recordings are encrypted before they are written to disk. Transcripts and summaries are not encrypted by Sidebrief, so use FileVault.
+- **Multi-STT Options (Including On-Device):** Supports macOS native `Speech.framework` (Apple Speech) for zero-cost, zero-API-key transcription, on-device where macOS supports it for your language. Also includes streaming adapters for ElevenLabs Scribe (low-latency WebSocket) and Whisper.
+- **Executive Copilot with Strategic Alternatives:** Runs about every ten seconds during substantive speech, with immediate event-driven triggers when a direct question or decision point is detected. Rather than generating a single wall of text, it outputs a concise recommended answer and up to two distinct strategic alternatives (e.g. conservative approach vs. direct pushback).
+- **Offline-First & Optional Sync:** Recording works offline, with a local SQLite store. Suggestions need an AI service, which can be a model on your own Mac. If you run your own Sidebrief server, transcripts, summaries, and saved facts can sync to its PostgreSQL database. Audio is never sent to it.
 - **Focus Invariant:** Floating assistant cards never steal keyboard focus, resize unexpectedly, or rewrite text while you are actively reading or selecting it.
 
 ### Getting Started
 
-You can install it directly via Homebrew:
+You can download the DMG from GitHub Releases (Apple silicon, macOS 15 or later):
+https://github.com/KevinOBytes/sidebrief/releases/latest
 
-```bash
-brew install KevinOBytes/sidebrief/sidebrief
-```
-
-Or tap the repository:
-
-```bash
-brew tap KevinOBytes/sidebrief
-brew install --cask sidebrief
-```
-
-You can also download the signed DMG directly from GitHub Releases:
-https://github.com/KevinOBytes/sidebrief/releases/tag/v1.0.0
+It is not notarized by Apple yet, so macOS asks you to approve it in System Settings the first time.
 
 The source code and architecture documentation are available at:
 https://github.com/KevinOBytes/sidebrief
@@ -54,6 +43,6 @@ https://github.com/KevinOBytes/sidebrief
 
 I'd love to hear your thoughts, especially from folks working with macOS audio pipelines:
 1. What suggestion frequency or UI placement feels least intrusive during live calls?
-2. Are there specific edge cases you've encountered with ScreenCaptureKit audio loopback on macOS Sonoma/Sequoia?
+2. Are there specific edge cases you've encountered with ScreenCaptureKit audio loopback on macOS Sequoia or later?
 
 Happy to answer questions about the capture pipeline, local encryption model, or prompt debounce heuristics.

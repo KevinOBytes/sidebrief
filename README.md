@@ -4,7 +4,16 @@ Sidebrief is a native macOS app that helps you during a meeting. It records your
 writes down what is said, and suggests what you could say next. Afterwards it keeps the recording, the transcript and a
 summary.
 
-It needs macOS 15 or later.
+It needs macOS 15 or later on a Mac with Apple silicon.
+
+## Install it
+
+1. Download `Sidebrief.dmg` from the [latest release](https://github.com/KevinOBytes/sidebrief/releases/latest), open it
+   and drag Sidebrief to Applications.
+2. Open Sidebrief. macOS blocks it the first time, because the app is not notarized by Apple.
+3. Open System Settings, Privacy & Security, scroll down and choose Open Anyway. You do this once.
+
+If you would rather not approve a downloaded app, [build it yourself](#build-and-test).
 
 ## What it does
 
@@ -28,7 +37,7 @@ with only one of the two sources working.
 
 ## Set it up
 
-1. Build the app (below) and open it. It asks for the microphone, for the Mac's sound (macOS calls this screen recording)
+1. Open the app. It asks for the microphone, for the Mac's sound (macOS calls this screen recording)
    and for speech recognition. Reopen Sidebrief after you allow the Mac's sound.
 2. Choose a transcription service. Apple's needs no key and listens for one language at a time. ElevenLabs is better when
    people switch languages.
@@ -53,7 +62,8 @@ sources and allowed services. A meeting never searches the memory of another spa
 
 ## What leaves your Mac
 
-- Audio goes to ElevenLabs or OpenAI when you choose one of them.
+- Audio goes to ElevenLabs or OpenAI when you choose one of them. Apple's recognition runs on your Mac when macOS supports
+  that for your language. Otherwise the audio goes to Apple.
 - The recent transcript, and short memory passages that match it, go to the AI service you choose. Likely passwords and
   keys are removed first. That removal catches common formats, not every secret.
 - Search words from the meeting go to your Honcho server when it is connected.
@@ -94,6 +104,11 @@ The optional server in `backend/` is TypeScript with PostgreSQL. See [STACK.md](
 | `macOS/Services/Memory` | Notes, Claude, ChatGPT and Honcho |
 | `macOS/Stores` | The local database |
 | `docs/REQUIREMENTS.md` | What the product should become |
+
+## Report a problem
+
+Open an [issue](https://github.com/KevinOBytes/sidebrief/issues). For a security problem, follow [SECURITY.md](SECURITY.md)
+instead. Never attach a recording, a transcript or a key.
 
 ## Not there yet
 

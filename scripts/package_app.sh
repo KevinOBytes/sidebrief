@@ -32,6 +32,8 @@ mkdir -p "$RESOURCES_DIR"
 # 3. Copy Binary & Resources
 cp "$EXECUTABLE" "$MACOS_DIR/SidebriefApp"
 chmod +x "$MACOS_DIR/SidebriefApp"
+# Debug symbols name the folders of the Mac that built the app.
+strip -S -x "$MACOS_DIR/SidebriefApp"
 
 if [ -f "$ROOT_DIR/macOS/Resources/AppIcon.icns" ]; then
     echo "--> Installing AppIcon.icns..."
