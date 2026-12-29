@@ -127,3 +127,7 @@ instead. Never attach a recording, a transcript or a key.
 
 - Email, Google Drive, Slack and GitHub are not used in meetings.
 - Transcripts and summaries in the local database are not encrypted by Sidebrief. Use FileVault.
+
+## License
+
+Sidebrief is open source under the [MIT License](LICENSE).
