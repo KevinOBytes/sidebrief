@@ -253,8 +253,12 @@ export async function validateLicense(options: {
   };
 }
 
+/** When each licence was last emailed on request, so nobody can flood a buyer's inbox through this server. */
+const keyEmailedAt = new Map<string, number>();
+const KEY_EMAIL_INTERVAL = 5 * 60 * 1000;
+
 /**
- * Emails a person their licence key. The answer is the same whether or not they have one,
+ * Emails a person their licence key, at most once every five minutes. The answer is the same whether or not they have one,
  * so nobody can use it to find out who bought Sidebrief.
  */
 export async function requestMagicLink(address: string): Promise<{ success: boolean; message: string }> {
@@ -265,11 +269,13 @@ export async function requestMagicLink(address: string): Promise<{ success: bool
     `SELECT * FROM licenses WHERE LOWER(email) = $1 AND status = 'active' ORDER BY created_at DESC LIMIT 1`,
     [email]
   );
-  if (license) {
+  if (license && Date.now() - (keyEmailedAt.get(license.id) ?? -Infinity) >= KEY_EMAIL_INTERVAL) {
+    keyEmailedAt.set(license.id, Date.now());
     // Not awaited: a slower answer, or an error, would also reveal that the licence exists.
-    sendLicenseKeyEmail(license.email, license.license_key).catch((error) =>
-      console.error('A licence email could not be sent:', error)
-    );
+    sendLicenseKeyEmail(license.email, license.license_key).catch((error) => {
+      keyEmailedAt.delete(license.id);
+      console.error('A licence email could not be sent:', error);
+    });
   }
   return { success: true, message: 'If this address has a licence, we are sending the key to it.' };
 }

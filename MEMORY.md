@@ -53,4 +53,3 @@ or meeting content belong here.
 
 - Email, Drive, Slack and GitHub as memory sources.
 - Encryption of the local database.
-- Notarization.

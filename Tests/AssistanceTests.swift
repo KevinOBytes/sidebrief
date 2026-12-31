@@ -160,17 +160,17 @@ struct AssistanceTests {
         let store = LocalDatabaseStore(databaseURL: dbURL)
 
         // Simulate user onboarding customizations
-        let tkoCustom = ContextSpace(
-            id: "space-tkoresearch",
-            name: "TKO Compiler Labs",
+        let researchCustom = ContextSpace(
+            id: "space-research",
+            name: "Example Compiler Lab",
             description: "Deep compiler optimization and audio DSP",
             retentionDays: 180,
             allowedProviders: ["elevenlabs", "openrouter", "neon"],
             customPrompt: "Act as principal systems architect specializing in AVFoundation and ScreenCaptureKit."
         )
-        let eqtyCustom = ContextSpace(
-            id: "space-eqty",
-            name: "EQTY Capital",
+        let workCustom = ContextSpace(
+            id: "space-client",
+            name: "Example Capital",
             description: "Venture investments and executive boards",
             retentionDays: 730,
             allowedProviders: ["elevenlabs", "openrouter", "neon", "r2"],
@@ -178,22 +178,22 @@ struct AssistanceTests {
         )
         let personalCustom = ContextSpace(
             id: "space-personal",
-            name: "Kevin Personal",
+            name: "Personal",
             description: "Confidential life, family, and advisory",
             retentionDays: 365,
             allowedProviders: ["elevenlabs", "openrouter"],
             customPrompt: "Provide thoughtful personal perspective and structured notes."
         )
 
-        store.saveContextSpace(tkoCustom)
-        store.saveContextSpace(eqtyCustom)
+        store.saveContextSpace(researchCustom)
+        store.saveContextSpace(workCustom)
         store.saveContextSpace(personalCustom)
 
         let loaded = store.getContextSpaces()
         #expect(loaded.count == 3)
-        #expect(loaded.first(where: { $0.id == "space-tkoresearch" })?.name == "TKO Compiler Labs")
-        #expect(loaded.first(where: { $0.id == "space-tkoresearch" })?.customPrompt.contains("AVFoundation") == true)
-        #expect(loaded.first(where: { $0.id == "space-eqty" })?.retentionDays == 730)
+        #expect(loaded.first(where: { $0.id == "space-research" })?.name == "Example Compiler Lab")
+        #expect(loaded.first(where: { $0.id == "space-research" })?.customPrompt.contains("AVFoundation") == true)
+        #expect(loaded.first(where: { $0.id == "space-client" })?.retentionDays == 730)
 
         try? FileManager.default.removeItem(at: tempDir)
     }
@@ -202,7 +202,7 @@ struct AssistanceTests {
     func testSpeakerRenamingInTranscript() {
         let store = LocalDatabaseStore.shared
         let meetingId = "m-rename-\(UUID().uuidString)"
-        let meeting = Meeting(id: meetingId, spaceId: "space-tkoresearch", title: "Renaming Test", state: .completed)
+        let meeting = Meeting(id: meetingId, spaceId: "space-research", title: "Renaming Test", state: .completed)
         store.saveMeeting(meeting)
 
         let seg1 = TranscriptSegment(meetingId: meetingId, trackId: "t1", providerSegmentId: "p1", speakerLabel: "Remote Speaker", text: "First point", startOffsetMs: 0, endOffsetMs: 1000)
@@ -220,7 +220,7 @@ struct AssistanceTests {
         #expect(updated.filter { $0.speakerLabel == "You" }.count == 1)
 
         // Cleanup
-        store.deleteMeeting(id: meetingId, spaceId: "space-tkoresearch")
+        store.deleteMeeting(id: meetingId, spaceId: "space-research")
     }
 
     @Test("Custom Vocabulary Persistence and CRUD")

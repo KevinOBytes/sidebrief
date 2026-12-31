@@ -660,7 +660,7 @@ public struct MemoryFact: Identifiable, Codable, Sendable, Hashable {
 public struct EmailAccountConfig: Identifiable, Codable, Sendable, Hashable {
     public let id: String
     public var spaceId: String
-    public var accountName: String // e.g. "Work - Kevin", "Personal Fastmail", "Advisory Gmail"
+    public var accountName: String // e.g. "Work", "Personal Fastmail", "Advisory Gmail"
     public var emailAddress: String
     public var imapHost: String
     public var imapPort: Int
@@ -707,7 +707,7 @@ public struct EmailAccountConfig: Identifiable, Codable, Sendable, Hashable {
 
 public struct CustomVocabularyItem: Identifiable, Codable, Sendable, Hashable {
     public let id: String
-    public var spaceId: String? // nil for global, or space-specific e.g. "space-tkoresearch"
+    public var spaceId: String? // nil for global, or space-specific e.g. "space-research"
     public var phrase: String
     public var soundsLike: String?
     public var boost: Double
