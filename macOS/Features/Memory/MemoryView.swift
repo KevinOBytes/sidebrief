@@ -152,7 +152,7 @@ extension MemoryConnection {
     }
 }
 
-private struct ConnectionEditor: View {
+struct ConnectionEditor: View {
     @EnvironmentObject private var model: AppModel
     @EnvironmentObject private var memory: MemorySettings
     @Environment(\.dismiss) private var dismiss
@@ -227,7 +227,7 @@ private struct ConnectionEditor: View {
             }
             .padding(16)
         }
-        .frame(width: 480, height: 480)
+        .frame(width: 480, height: 560)
     }
 
     private var isComplete: Bool {

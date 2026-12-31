@@ -27,9 +27,9 @@ struct ScreenshotTests {
         let transcriber = LateTranscriber()
         let audio = FakeAudio()
         let live = LiveMeeting(audio: audio, store: store)
-        let memory = MemorySettings(defaults: UserDefaults(suiteName: "screens-\(UUID().uuidString)")!, honchoToken: { "" }) {
+        let memory = MemorySettings(defaults: UserDefaults(suiteName: "screens-\(UUID().uuidString)")!, honchoToken: { "" }, detect: {
             [MemoryConnection(kind: .claudeSessions, name: "Claude sessions", location: "/example/.claude/projects", spaceIds: [])]
-        }
+        })
         let model = AppModel(store: store, memory: memory, live: live)
         fill(model)
 
@@ -76,6 +76,9 @@ struct ScreenshotTests {
             )
         }
         try await draw("6-memory", 860, 640) { MemoryView() }
+        for kind in [MemorySourceKind.gitHub, .slack, .notes] {
+            try await draw("6b-connect-\(kind.rawValue)", 480, 560) { ConnectionEditor(connection: .new(kind, spaceId: model.activeSpace.id)) }
+        }
         try await draw("7-people", 860, 500) { PeopleView() }
         let past = try #require(store.getMeeting(id: "past"))
         try await draw("5c-correct-line", 480, 260) {
