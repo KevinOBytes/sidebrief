@@ -18,6 +18,8 @@ public enum MeetingProblem: Hashable, Sendable {
     case suggestions
     case translation
     case memory
+    /// The microphone also hears the loudspeakers.
+    case echo
 }
 
 /// The numbers that change every moment. They are apart from `LiveMeeting` because every view that observes an object is
@@ -72,6 +74,8 @@ public final class LiveMeeting: ObservableObject {
     @Published public private(set) var chat: [ChatMessage] = []
     @Published public private(set) var isAnswering = false
     @Published public private(set) var chatError: String?
+    /// The answer that is being written, or nil.
+    @Published public private(set) var partialAnswer: String?
     @Published public private(set) var translationLanguage: String?
 
     /// Called with the saved meeting after it has stopped.
@@ -90,6 +94,10 @@ public final class LiveMeeting: ObservableObject {
     private var feeds: [AudioSourceType: AsyncStream<CapturedAudio>.Continuation] = [:]
     private var feedWork: [Task<Void, Never>] = []
     private var openTracks: Set<String> = []
+    /// What is wrong with each side of the call, so that one side can't hide the problem of the other.
+    private var trackProblems: [AudioSourceType: String] = [:]
+    private var sources: [String: AudioSourceType] = [:]
+    private var echoes = 0
     private var chatWork: Task<Void, Never>?
     private var runningSince: ContinuousClock.Instant?
     private var elapsedBefore: TimeInterval = 0
@@ -130,7 +138,7 @@ public final class LiveMeeting: ObservableObject {
             spaceId: setup.space.id, title: title, actualStartTime: started, state: .recording, agenda: setup.agenda
         )
         self.meeting = meeting
-        problems[.transcription] = setup.transcriptionProblem
+        showTranscriptionProblems()
         startHelpers(setup, meetingId: meeting.id)
         listen(to: setup.transcriber)
 
@@ -150,6 +158,7 @@ public final class LiveMeeting: ObservableObject {
             // Saved at once, so that a crash can't lose the meeting.
             store.saveMeeting(meeting)
             openTracks = Set(tracks.map(\.id))
+            sources = Dictionary(tracks.map { ($0.id, $0.sourceType) }) { $1 }
             feedWork = tracks.compactMap { track in
                 streams[track.sourceType].map { transcribe($0, track: track, with: setup.transcriber) }
             }
@@ -230,6 +239,10 @@ public final class LiveMeeting: ObservableObject {
         isSuggesting = false
         chatWork?.cancel()
         chat = []
+        partialAnswer = nil
+        trackProblems = [:]
+        sources = [:]
+        echoes = 0
         isAnswering = false
         chatError = nil
         usage = TokenUsage()
@@ -248,10 +261,14 @@ public final class LiveMeeting: ObservableObject {
         )
         assistance.vocabulary = setup.vocabulary
         assistance.speakerProfiles = setup.speakerProfiles
+        assistance.profile = setup.settings.profile
+        assistance.agenda = setup.agenda
         assistance.evaluationCadenceSeconds = setup.settings.suggestionInterval
         assistance.delegate = self
         self.assistance = assistance
         makeTranslator(setup.assistant)
+        // The new translator starts without a language, also when the last meeting used the same one.
+        translationLanguage = nil
         setTranslation(setup.settings.translationLanguage)
     }
 
@@ -273,6 +290,7 @@ public final class LiveMeeting: ObservableObject {
         openTracks = []
         translator = nil
         // The assistant stays for questions about the finished meeting, but its problems are over.
+        problems[.echo] = nil
         problems[.microphone] = nil
         problems[.systemAudio] = nil
     }
@@ -286,6 +304,7 @@ public final class LiveMeeting: ObservableObject {
         setup?.assistant = assistant
         assistance?.assistant = assistant
         assistance?.userName = settings.userName
+        assistance?.profile = settings.profile
         assistance?.evaluationCadenceSeconds = settings.suggestionInterval
         problems[.suggestions] = nil
         if translator != nil {
@@ -299,6 +318,7 @@ public final class LiveMeeting: ObservableObject {
     public func setTranslation(_ language: String?) {
         guard language != translationLanguage || translator == nil else { return }
         translationLanguage = language
+        assistance?.language = language.map { LanguageChoice.name(for: $0) }
         problems[.translation] = nil
         translator?.setLanguage(language, backlog: transcript.segments.filter { !$0.isProvisional && $0.translation == nil })
     }
@@ -315,6 +335,7 @@ public final class LiveMeeting: ObservableObject {
         guard !name.isEmpty, name != label, let meeting else { return }
         transcript.rename(label, to: name)
         segments = transcript.segments
+        assistance?.renameSpeaker(label, to: name)
         store.renameSpeakerInTranscript(meetingId: meeting.id, oldLabel: label, newLabel: name)
     }
 
@@ -331,8 +352,11 @@ public final class LiveMeeting: ObservableObject {
     public func ask(_ question: String) {
         let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty, !isAnswering, let setup, let meeting else { return }
-        chat.append(ChatMessage(meetingId: meeting.id, sender: .user, text: question))
+        let asked = ChatMessage(meetingId: meeting.id, sender: .user, text: question)
+        chat.append(asked)
+        store.saveChatMessage(asked)
         chatError = nil
+        partialAnswer = nil
         isAnswering = true
         let history = chat
         let spoken = transcript.segments
@@ -342,18 +366,28 @@ public final class LiveMeeting: ObservableObject {
             do {
                 let memory = await setup.findMemory(question)
                 let answer = try await setup.assistant.answer(
-                    history: history, transcript: spoken, memory: memory, guidance: guidance
-                )
+                    history: history, transcript: spoken, memory: memory, agenda: setup.agenda, guidance: guidance
+                ) { [weak self] text in
+                    await self?.showAnswer(text)
+                }
                 guard !Task.isCancelled, let self else { return }
                 self.add(answer.usage)
-                self.chat.append(ChatMessage(meetingId: meeting.id, sender: .assistant, text: answer.value))
+                let message = ChatMessage(meetingId: meeting.id, sender: .assistant, text: answer.value)
+                self.chat.append(message)
+                self.store.saveChatMessage(message)
+                self.partialAnswer = nil
                 self.isAnswering = false
             } catch {
                 guard !Task.isCancelled, let self else { return }
+                self.partialAnswer = nil
                 self.chatError = error.localizedDescription
                 self.isAnswering = false
             }
         }
+    }
+
+    private func showAnswer(_ text: String) {
+        if isAnswering { partialAnswer = text }
     }
 
     public func setMemoryProblem(_ problem: String?) {
@@ -394,8 +428,25 @@ public final class LiveMeeting: ObservableObject {
     }
 
     private func transcriptionFailed(track: String, _ message: String) {
-        problems[.transcription] = message
+        setProblem(message, on: track)
         openTracks.remove(track)
+    }
+
+    private func setProblem(_ message: String?, on track: String) {
+        guard let source = sources[track], trackProblems[source] != message else { return }
+        trackProblems[source] = message
+        showTranscriptionProblems()
+    }
+
+    private func showTranscriptionProblems() {
+        let you = trackProblems[.microphone], others = trackProblems[.systemAudio]
+        let current: [String?] = if you == others {
+            [you]
+        } else {
+            [you.map { "Your words: \($0)" }, others.map { "The other people's words: \($0)" }]
+        }
+        let text = ([setup?.transcriptionProblem] + current).compactMap { $0 }.joined(separator: " ")
+        problems[.transcription] = text.isEmpty ? nil : text
     }
 
     private func listen(to transcriber: any TranscriptionServiceProtocol) {
@@ -409,22 +460,66 @@ public final class LiveMeeting: ObservableObject {
 
     private func handle(_ event: TranscriptionEvent) {
         switch event {
-        case .started:
-            problems[.transcription] = setup?.transcriptionProblem
+        case .started(let trackId):
+            setProblem(nil, on: trackId)
         case .provisional(let segment):
             let shown = transcript.apply(segment)
             segments = transcript.segments
             assistance?.handleProvisionalSegment(shown)
         case .committed(let segment):
             let finished = transcript.apply(segment)
+            if finished.isFromUser, EchoFilter.isEcho(finished, of: transcript.segments) {
+                removeEchoes([finished.id])
+                return
+            }
             segments = transcript.segments
             store.saveTranscriptSegments([finished])
             assistance?.handleCommittedSegment(finished)
             translator?.add(finished)
-        case .error(_, let message):
-            problems[.transcription] = message
+            // The two sides finish at different times, so the echo can be there first.
+            if !finished.isFromUser { findEarlierEchoes() }
+        case .relabeled(let id, let lines):
+            relabel(id, as: lines)
+        case .speakersMerged(let from, let into):
+            let change = transcript.merge(from, into: into)
+            guard change.from != change.into, let meeting else { return }
+            segments = transcript.segments
+            assistance?.renameSpeaker(change.from, to: change.into)
+            store.renameSpeakerInTranscript(meetingId: meeting.id, oldLabel: change.from, newLabel: change.into)
+        case .error(let trackId, let message):
+            setProblem(message, on: trackId)
         case .closed(let trackId):
             openTracks.remove(trackId)
+        }
+    }
+
+    private func relabel(_ id: String, as lines: [TranscriptSegment]) {
+        let named = transcript.replace(id, with: lines)
+        guard !named.isEmpty else { return }
+        segments = transcript.segments
+        store.saveTranscriptSegments(named)
+        assistance?.replace(id, with: named)
+        // The first part keeps the ID of the whole line, so a translation of the whole would now be wrong for it.
+        if named.count > 1 { translator?.replace(id, with: named) }
+    }
+
+    private func findEarlierEchoes() {
+        let recent = transcript.segments.suffix(12).filter { $0.isFromUser && !$0.isProvisional }
+        removeEchoes(recent.filter { EchoFilter.isEcho($0, of: transcript.segments) }.map(\.id))
+    }
+
+    /// Leaves the lines out of the transcript and of what the assistant reads. The recording still has them.
+    private func removeEchoes(_ ids: [String]) {
+        guard !ids.isEmpty else { return }
+        transcript.remove(ids)
+        segments = transcript.segments
+        assistance?.remove(ids)
+        translator?.remove(ids)
+        store.deleteTranscriptSegments(ids: ids)
+        echoes += ids.count
+        if echoes >= 2 {
+            problems[.echo] = "Your microphone also hears the other people from the loudspeakers, so their words are left out "
+                + "of yours. Headphones give a cleaner transcript."
         }
     }
 
@@ -432,6 +527,7 @@ public final class LiveMeeting: ObservableObject {
         let changed = translations.compactMap { transcript.setTranslation($0.value, for: $0.key) }
         segments = transcript.segments
         store.saveTranscriptSegments(changed)
+        assistance?.update(changed)
     }
 
     // MARK: - Clock and cost
@@ -486,6 +582,9 @@ public final class LiveMeeting: ObservableObject {
 extension LiveMeeting: AssistanceCoordinatorDelegate {
     public func assistance(_ coordinator: AssistanceCoordinator, didSuggest card: SuggestionCard) {
         suggestion = card
+        // The card can be pinned before all of it is there.
+        if pinnedSuggestion?.id == card.id { pinnedSuggestion = card }
+        store.saveSuggestion(card)
         problems[.suggestions] = nil
     }
 

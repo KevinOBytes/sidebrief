@@ -22,6 +22,13 @@ public struct LanguageChoice: Identifiable, Hashable, Sendable {
 /// The names under which settings are saved. Views read them with `@AppStorage`.
 public enum SettingsKey {
     public static let userName = "user_name"
+    public static let profileRole = "profile_role"
+    public static let profileOrganization = "profile_organization"
+    public static let profileWork = "profile_work"
+    public static let profileFocus = "profile_focus"
+    public static let profileOther = "profile_other"
+    public static let opensPanel = "opens_panel_when_recording"
+    public static let settingsTab = "settings_tab"
     public static let transcription = "selected_stt_provider"
     public static let spokenLanguage = "spoken_language"
     public static let assistantProvider = "selected_llm_provider"
@@ -41,6 +48,7 @@ public enum SettingsKey {
 /// The settings that a meeting needs, read when it starts and again when they change.
 public struct AppSettings: Sendable, Equatable {
     public var userName: String
+    public var profile: UserProfile
     public var transcription: STTProviderType
     /// Nil means the service detects the language.
     public var spokenLanguage: String?
@@ -61,6 +69,10 @@ public struct AppSettings: Sendable, Equatable {
 
         let fullName = NSFullUserName()
         userName = [text(SettingsKey.userName), fullName, "User"].first { !$0.isEmpty } ?? "User"
+        profile = UserProfile(
+            role: text(SettingsKey.profileRole), organization: text(SettingsKey.profileOrganization),
+            work: text(SettingsKey.profileWork), focus: text(SettingsKey.profileFocus), other: text(SettingsKey.profileOther)
+        )
         transcription = STTProviderType(rawValue: text(SettingsKey.transcription)) ?? .appleSpeech
         let spoken = text(SettingsKey.spokenLanguage)
         spokenLanguage = spoken.isEmpty ? nil : spoken

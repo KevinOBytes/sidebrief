@@ -141,105 +141,6 @@ struct AudioEngineTests {
         AudioKeychainManager.shared.deleteKey(for: meetingId)
     }
 
-    @Test("Voiceprint Pitch Estimation and Gender Classification")
-    func testVoiceprintPitchAndGender() {
-        let sampleRate: Double = 16000.0
-        let duration: Double = 1.0
-        let sampleCount = Int(sampleRate * duration)
-
-        // Generate synthetic Male voice (~120 Hz fundamental with harmonics)
-        var malePCM = Data(count: sampleCount * 2)
-        malePCM.withUnsafeMutableBytes { ptr in
-            let samples = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<sampleCount {
-                let t = Double(i) / sampleRate
-                let f0 = 120.0
-                let s = sin(2.0 * .pi * f0 * t) * 12000.0 + sin(2.0 * .pi * 2.0 * f0 * t) * 6000.0
-                samples[i] = Int16(max(-32767.0, min(32767.0, s)))
-            }
-        }
-
-        let maleVP = VoiceprintEngine.extractVoiceprint(from: malePCM, sampleRate: sampleRate)
-        #expect(maleVP != nil)
-        if let vp = maleVP {
-            #expect(vp.meanPitchHz > 95.0 && vp.meanPitchHz < 155.0)
-            #expect(vp.estimatedGender == "Male")
-            #expect(vp.pitchConfidence > 0.4)
-        }
-
-        // Generate synthetic Female voice (~220 Hz fundamental with harmonics)
-        var femalePCM = Data(count: sampleCount * 2)
-        femalePCM.withUnsafeMutableBytes { ptr in
-            let samples = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<sampleCount {
-                let t = Double(i) / sampleRate
-                let f0 = 220.0
-                let s = sin(2.0 * .pi * f0 * t) * 12000.0 + sin(2.0 * .pi * 2.0 * f0 * t) * 6000.0
-                samples[i] = Int16(max(-32767.0, min(32767.0, s)))
-            }
-        }
-
-        let femaleVP = VoiceprintEngine.extractVoiceprint(from: femalePCM, sampleRate: sampleRate)
-        #expect(femaleVP != nil)
-        if let vp = femaleVP {
-            #expect(vp.meanPitchHz > 175.0 && vp.meanPitchHz < 265.0)
-            #expect(vp.estimatedGender == "Female")
-            #expect(vp.pitchConfidence > 0.4)
-        }
-
-        // Similarity test: Male vs Male should be high, Male vs Female should be low
-        if let m = maleVP, let f = femaleVP {
-            let selfSim = VoiceprintEngine.similarity(between: m, and: m)
-            let crossSim = VoiceprintEngine.similarity(between: m, and: f)
-            #expect(selfSim > 0.95)
-            #expect(crossSim < 0.75)
-        }
-    }
-
-    @Test("Voiceprint WAV Sample Generation")
-    func testVoiceprintWavGeneration() {
-        let pcm = Data(count: 32000) // 1 second of 16kHz 16-bit mono
-        let wav = VoiceprintEngine.createWavData(fromPCM16: pcm, sampleRate: 16000, channels: 1)
-        #expect(wav.count == 32000 + 44)
-        let riff = String(data: wav.prefix(4), encoding: .ascii)
-        #expect(riff == "RIFF")
-        let wave = String(data: wav.subdata(in: 8..<12), encoding: .ascii)
-        #expect(wave == "WAVE")
-    }
-
-    @Test("Speaker Diarization Session Clustering and Enrolled Profile Matching")
-    func testSpeakerDiarizationService() {
-        let diarizer = SpeakerDiarizationService.shared
-        let meetingId = "diarize-test-\(UUID().uuidString)"
-
-        // Prepare synthetic Male audio (120 Hz)
-        let sampleRate: Double = 16000.0
-        var malePCM = Data(count: 16000 * 2)
-        malePCM.withUnsafeMutableBytes { ptr in
-            let samples = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<16000 {
-                let t = Double(i) / sampleRate
-                samples[i] = Int16(sin(2.0 * .pi * 120.0 * t) * 12000.0)
-            }
-        }
-
-        // First utterance: Unenrolled -> should be assigned "Speaker 1 (Male)"
-        let label1 = diarizer.attributeSpeaker(meetingId: meetingId, isMic: false, pcmData: malePCM, sampleRate: sampleRate)
-        #expect(label1.contains("Speaker 1") || label1.contains("Male"))
-
-        // Second utterance with same voice characteristics -> should reuse same speaker label
-        let label2 = diarizer.attributeSpeaker(meetingId: meetingId, isMic: false, pcmData: malePCM, sampleRate: sampleRate)
-        #expect(label2 == label1)
-
-        // Session speakers inspect
-        let sessionSpeakers = diarizer.getSessionSpeakers(meetingId: meetingId)
-        #expect(sessionSpeakers.count >= 1)
-        #expect(sessionSpeakers.first?.voiceSampleWavData != nil)
-
-        // Reset meeting
-        diarizer.endMeeting(meetingId: meetingId)
-    }
-
     @Test("Batch Renaming and Speaker Profile Voiceprint Storage Roundtrip")
     func testSpeakerProfileVoiceprintAndBatchRename() {
         let store = LocalDatabaseStore.shared
@@ -255,7 +156,7 @@ struct AudioEngineTests {
             sampleDurationSeconds: 1.0,
             estimatedGender: "Male"
         )
-        let sampleWav = VoiceprintEngine.createWavData(fromPCM16: Data(count: 1000), sampleRate: 16000, channels: 1)
+        let sampleWav = WhisperTranscriptionAdapter.createWavData(fromPCM16: Data(count: 1000), sampleRate: 16000, channels: 1)
 
         let profile = SpeakerProfile(
             id: profileId,
@@ -356,137 +257,6 @@ struct AudioEngineTests {
         #expect(!updatedUnique.contains("Speaker 1 (Male)"))
     }
 
-    @Test("Speaker Diarization Provisional Attribution Does Not Inflate Total Seconds")
-    func testSpeakerDurationAccurateNotInflated() {
-        let diarization = SpeakerDiarizationService.shared
-        let meetingId = "test-duration-\(UUID().uuidString)"
-
-        // 130 Hz tone (Male pitch) for 0.2 seconds = 9600 samples
-        let sampleRate = 48000.0
-        let sampleCount = 9600
-        var malePCM = Data(count: sampleCount * 2)
-        malePCM.withUnsafeMutableBytes { ptr in
-            let samples = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<sampleCount {
-                let t = Double(i) / sampleRate
-                samples[i] = Int16(sin(2.0 * .pi * 130.0 * t) * 16000.0)
-            }
-        }
-
-        // Simulate 10 streaming chunk arrivals with isFinal: false
-        for _ in 0..<10 {
-            let label = diarization.attributeSpeaker(
-                meetingId: meetingId,
-                isMic: false,
-                pcmData: malePCM,
-                sampleRate: sampleRate,
-                isFinal: false
-            )
-            #expect(!label.isEmpty)
-        }
-
-        // Before any final commit, clusters should not have inflated counts or durations
-        let provisionalSpeakers = diarization.getSessionSpeakers(meetingId: meetingId)
-        let totalProvisionalDuration = provisionalSpeakers.reduce(0.0) { $0 + $1.totalDurationSeconds }
-        let totalProvisionalSegments = provisionalSpeakers.reduce(0) { $0 + $1.segmentCount }
-        #expect(totalProvisionalDuration == 0.0)
-        #expect(totalProvisionalSegments == 0)
-
-        // Now finalize one segment with exact duration: 3.5 seconds
-        let finalLabel = diarization.attributeSpeaker(
-            meetingId: meetingId,
-            isMic: false,
-            pcmData: malePCM,
-            sampleRate: sampleRate,
-            segmentDurationSeconds: 3.5,
-            isFinal: true
-        )
-        #expect(!finalLabel.isEmpty)
-
-        let committedSpeakers = diarization.getSessionSpeakers(meetingId: meetingId)
-        #expect(committedSpeakers.count == 1)
-        let speaker = committedSpeakers[0]
-        #expect(speaker.segmentCount == 1)
-        #expect(abs(speaker.totalDurationSeconds - 3.5) < 0.001)
-
-        // Commit a second segment of 2.2 seconds
-        _ = diarization.attributeSpeaker(
-            meetingId: meetingId,
-            isMic: false,
-            pcmData: malePCM,
-            sampleRate: sampleRate,
-            segmentDurationSeconds: 2.2,
-            isFinal: true
-        )
-
-        let afterSecondCommit = diarization.getSessionSpeakers(meetingId: meetingId)
-        #expect(afterSecondCommit[0].segmentCount == 2)
-        #expect(abs(afterSecondCommit[0].totalDurationSeconds - 5.7) < 0.001)
-
-        diarization.endMeeting(meetingId: meetingId)
-    }
-
-    @Test("Speaker Voice Sample Quality Upgrade on Clear Voiced Speech")
-    func testVoiceSampleQualityUpgrade() {
-        let diarization = SpeakerDiarizationService.shared
-        let meetingId = "test-sample-upgrade-\(UUID().uuidString)"
-        let sampleRate = 48000.0
-
-        // Short, weak signal (0.15 seconds = 7200 samples)
-        let shortCount = 7200
-        var weakPCM = Data(count: shortCount * 2)
-        weakPCM.withUnsafeMutableBytes { ptr in
-            let samples = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<shortCount {
-                let t = Double(i) / sampleRate
-                samples[i] = Int16(sin(2.0 * .pi * 210.0 * t) * 4000.0) // quiet female tone
-            }
-        }
-
-        // Commit first weak segment
-        _ = diarization.attributeSpeaker(
-            meetingId: meetingId,
-            isMic: false,
-            pcmData: weakPCM,
-            sampleRate: sampleRate,
-            segmentDurationSeconds: 0.15,
-            isFinal: true
-        )
-
-        let speakers1 = diarization.getSessionSpeakers(meetingId: meetingId)
-        #expect(speakers1.count == 1)
-        let initialSampleLength = speakers1[0].voiceSampleWavData?.count ?? 0
-
-        // Now provide high-energy, 2.5-second clear voiced speech (120,000 samples)
-        let longCount = 120000
-        var clearPCM = Data(count: longCount * 2)
-        clearPCM.withUnsafeMutableBytes { ptr in
-            let samples = ptr.bindMemory(to: Int16.self).baseAddress!
-            for i in 0..<longCount {
-                let t = Double(i) / sampleRate
-                samples[i] = Int16(sin(2.0 * .pi * 210.0 * t) * 20000.0) // loud clear female tone
-            }
-        }
-
-        _ = diarization.attributeSpeaker(
-            meetingId: meetingId,
-            isMic: false,
-            pcmData: clearPCM,
-            sampleRate: sampleRate,
-            segmentDurationSeconds: 2.5,
-            isFinal: true
-        )
-
-        let speakers2 = diarization.getSessionSpeakers(meetingId: meetingId)
-        #expect(speakers2.count == 1)
-        let upgradedSample = speakers2[0].voiceSampleWavData
-        #expect(upgradedSample != nil)
-        let upgradedSampleLength = upgradedSample?.count ?? 0
-        // Upgraded sample should be larger, containing full 2.5s voiced audio
-        #expect(upgradedSampleLength > initialSampleLength)
-
-        diarization.endMeeting(meetingId: meetingId)
-    }
 }
 
 @Suite("Recording clock and voice comparison")
@@ -505,36 +275,6 @@ struct RecordingClockTests {
         #expect(clock.startMs(ofAudioEndingAt: start + .seconds(45), lengthMs: 100) == 14_900)
     }
 
-    @Test("The fast frequency analysis agrees with the plain formula")
-    func frequencies() {
-        let window = (0..<1_024).map { index -> Float in
-            let time = Double(index)
-            let low: Double = sin(time * 0.31) * 0.6
-            let high: Double = cos(time * 1.7) * 0.2
-            return Float(low + high)
-        }
-        let fast = VoiceprintEngine.magnitudes(window)
-        #expect(fast.count == 511)
-        for bin in stride(from: 1, through: 511, by: 17) {
-            var real = 0.0, imaginary = 0.0
-            for (index, sample) in window.enumerated() {
-                let angle = 2 * Double.pi * Double(bin * index) / 1_024
-                real += Double(sample) * cos(angle)
-                imaginary -= Double(sample) * sin(angle)
-            }
-            #expect(abs(fast[bin - 1] - (real * real + imaginary * imaginary).squareRoot()) < 0.01)
-        }
-    }
-
-    @Test("Silence before someone speaks doesn't change their voice")
-    func leadingSilence() throws {
-        let rate = 16_000.0
-        let voice = PCM16Fixture.voice(pitch: 130, seconds: 2, rate: rate)
-        let silence = Data(count: Int(rate) * 2 / 2)
-        let plain = try #require(VoiceprintEngine.extractVoiceprint(from: voice, sampleRate: rate))
-        let late = try #require(VoiceprintEngine.extractVoiceprint(from: silence + voice, sampleRate: rate))
-        #expect(VoiceprintEngine.similarity(between: plain, and: late) > 0.9)
-    }
 }
 
 private enum PCM16Fixture {

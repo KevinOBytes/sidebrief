@@ -25,6 +25,8 @@ private final class ScriptedSocket: RealtimeSocket, @unchecked Sendable {
         input.yield(#"{"message_type":"\#(type)","text":"\#(text)"}"#)
     }
 
+    func sayRaw(_ json: String) { input.yield(json) }
+
     func fail(_ type: String) { input.yield(#"{"message_type":"\#(type)","error":"details"}"#) }
     func drop() { input.finish(throwing: URLError(.networkConnectionLost)) }
 
@@ -62,6 +64,7 @@ private actor Events {
 
     var committed: [String] { all.compactMap { if case .committed(let segment) = $0 { segment.text } else { nil } } }
     var errors: [String] { all.compactMap { if case .error(_, let message) = $0 { message } else { nil } } }
+    var relabeled: [[TranscriptSegment]] { all.compactMap { if case .relabeled(_, let lines) = $0 { lines } else { nil } } }
     var starts: Int { all.filter { if case .started = $0 { true } else { false } }.count }
 }
 
@@ -180,7 +183,77 @@ struct TranscriptionConnectionTests {
         let labels = await events.all.compactMap { event -> String? in
             if case .provisional(let segment) = event { segment.speakerLabel } else { nil }
         }
-        #expect(labels == ["Speaker"])
+        #expect(labels == ["Others"])
+    }
+
+    @Test("Words appear at once, and the names of the speakers follow")
+    func labelsSpeakers() async throws {
+        let socket = ScriptedSocket()
+        let (adapter, events, _) = try await start([socket])
+        socket.say("session_started")
+        try await speak(adapter, at: 2_000)
+        socket.sayRaw(#"{"message_type":"committed_transcript","segment_index":0,"text":"Is it done? Almost."}"#)
+        #expect(await eventually { await events.committed == ["Is it done? Almost."] })
+        socket.sayRaw("""
+        {"message_type":"diarized_transcript","segment_index":0,"text":"Is it done? Almost.","words":[
+        {"text":"Is","type":"word","start":1.0,"speaker_id":"speaker_4"},{"text":" ","type":"spacing"},
+        {"text":"it","type":"word","start":1.2,"speaker_id":null},{"text":" ","type":"spacing"},
+        {"text":"done?","type":"word","start":1.4,"speaker_id":"speaker_4"},{"text":" ","type":"spacing"},
+        {"text":"Almost.","type":"word","start":2.0,"speaker_id":"speaker_0"}]}
+        """)
+        #expect(await eventually { await !events.relabeled.isEmpty })
+        let lines = await events.relabeled[0]
+        #expect(lines.map(\.text) == ["Is it done?", "Almost."])
+        #expect(lines.map(\.speakerLabel) == ["Speaker 1", "Speaker 2"])
+        #expect(lines[0].id != lines[1].id)
+        #expect(lines[0].startOffsetMs <= lines[1].startOffsetMs)
+
+        socket.sayRaw(#"{"message_type":"speakers_merged","from_speaker_id":"speaker_0","to_speaker_id":"speaker_4"}"#)
+        #expect(await eventually {
+            await events.all.contains { if case .speakersMerged(from: "Speaker 2", into: "Speaker 1") = $0 { true } else { false } }
+        })
+    }
+
+    @Test("Speaker numbers go on after a new session, and joined speakers stay joined")
+    func numbersSpeakers() {
+        var numbers = SpeakerNumbers()
+        #expect(numbers.label(for: "a") == "Speaker 1")
+        #expect(numbers.label(for: "b") == "Speaker 2")
+        #expect(numbers.merge("b", into: "a")?.into == "Speaker 1")
+        #expect(numbers.label(for: "b") == "Speaker 1")
+        #expect(numbers.merge("a", into: "c") == nil)
+        #expect(numbers.label(for: "c") == "Speaker 1")
+        numbers.startSession()
+        #expect(numbers.label(for: "a") == "Speaker 3")
+    }
+
+    @Test("Only the other side of the call asks who is speaking")
+    func asksForSpeakers() throws {
+        let adapter = ElevenLabsStreamingSTTAdapter(apiKey: "k")
+        let others = try #require(adapter.makeRequest(sampleRate: 48_000, labelsSpeakers: true).url?.absoluteString)
+        #expect(others.contains("model_id=scribe_v3_live") && others.contains("diarize=true"))
+        #expect(try !#require(adapter.makeRequest(sampleRate: 48_000).url?.absoluteString).contains("diarize"))
+    }
+
+    @Test("The check in Settings opens a live session, sends no audio and explains a refusal")
+    func checksKey() async throws {
+        func adapter(_ socket: ScriptedSocket) -> ElevenLabsStreamingSTTAdapter {
+            ElevenLabsStreamingSTTAdapter(apiKey: "key", timing: .init(), connect: { _ in socket })
+        }
+        let good = ScriptedSocket()
+        good.say("session_started")
+        try await adapter(good).check()
+        #expect(good.sent.isEmpty)
+
+        let refused = ScriptedSocket(refusedStatus: 401)
+        refused.drop()
+        await #expect { try await adapter(refused).check() } throws: { $0.localizedDescription.contains("refused the API key") }
+
+        let empty = ScriptedSocket()
+        empty.fail("quota_exceeded")
+        await #expect { try await adapter(empty).check() } throws: { $0.localizedDescription.contains("credit") }
+
+        await #expect(throws: (any Error).self) { try await adapter(ScriptedSocket()).check(within: .milliseconds(20)) }
     }
 
     @Test("The request names the format, the language and the vocabulary")

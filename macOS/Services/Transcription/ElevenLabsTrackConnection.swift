@@ -20,7 +20,6 @@ actor ElevenLabsTrackConnection {
     private let meetingId: String
     private let request: URLRequest
     private let connect: @Sendable (URLRequest) -> any RealtimeSocket
-    private let nameSpeaker: @Sendable (Data) -> String
     private let emit: @Sendable (TranscriptionEvent) -> Void
     private let timing: Timing
 
@@ -40,13 +39,13 @@ actor ElevenLabsTrackConnection {
     private var partialText = ""
     private var speechStartMs: Int64?
     private var latestMs: Int64 = 0
-    /// The voiced audio of the current utterance, for telling speakers apart.
-    private var voiced = Data()
+    /// Finished lines whose speakers aren't known yet, by the service's number for them.
+    private var unlabeled: [Int: TranscriptSegment] = [:]
+    private var speakers = SpeakerNumbers()
 
     private var bytesPerSecond: Int { Int(track.sampleRate) * MemoryLayout<Int16>.size }
     private static let silenceRMS = 20.0
     private static let longestOutageSeconds = 60
-    private static let voicedSeconds = 10
 
     init(
         track: AudioTrack,
@@ -54,7 +53,6 @@ actor ElevenLabsTrackConnection {
         request: URLRequest,
         timing: Timing = Timing(),
         connect: @escaping @Sendable (URLRequest) -> any RealtimeSocket,
-        nameSpeaker: @escaping @Sendable (Data) -> String,
         emit: @escaping @Sendable (TranscriptionEvent) -> Void
     ) {
         self.track = track
@@ -62,7 +60,6 @@ actor ElevenLabsTrackConnection {
         self.request = request
         self.timing = timing
         self.connect = connect
-        self.nameSpeaker = nameSpeaker
         self.emit = emit
     }
 
@@ -76,7 +73,6 @@ actor ElevenLabsTrackConnection {
         latestMs = offsetMs
         if PCM16.rms(pcm) >= Self.silenceRMS {
             if speechStartMs == nil { speechStartMs = offsetMs }
-            if voiced.count < Self.voicedSeconds * bytesPerSecond { voiced.append(pcm) }
         }
 
         pending.append(pcm)
@@ -110,6 +106,8 @@ actor ElevenLabsTrackConnection {
                 await wait(until: deadline) { !isAwaitingFinalText || !isLive }
             }
         }
+        // Who said the last lines can arrive a moment after the words.
+        await wait(until: deadline) { unlabeled.isEmpty || !isLive }
 
         hasEnded = true
         isLive = false
@@ -170,17 +168,26 @@ actor ElevenLabsTrackConnection {
         switch message {
         case .sessionStarted:
             isLive = true
+            // A new session counts its lines and speakers from the start again.
+            unlabeled = [:]
+            speakers.startSession()
             hasWarnedAboutLoss = false
             emit(.started(trackId: track.id))
             sendPending()
         case .partial(let text):
             partialText = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !partialText.isEmpty {
-                emit(.provisional(segment: segment(partialText, speaker: provisionalSpeaker, isProvisional: true)))
+                emit(.provisional(segment: segment(partialText, isProvisional: true)))
             }
-        case .committed(let text):
-            commit(text)
+        case .committed(let text, let index):
+            commit(text, index: index)
             isAwaitingFinalText = false
+        case .diarized(let index, let words):
+            label(index, words)
+        case .speakersMerged(let from, let into):
+            if let change = speakers.merge(from, into: into) {
+                emit(.speakersMerged(from: change.from, into: change.into))
+            }
         case .failure(.fatal, let detail):
             return .fatal(detail)
         case .failure(.endsSession(let isRoutine), let detail):
@@ -220,19 +227,36 @@ actor ElevenLabsTrackConnection {
 
     // MARK: - Text
 
-    /// Who spoke is only worked out for finished text, so nobody is named on a guess.
-    private var provisionalSpeaker: String {
-        track.sourceType == .microphone ? "You" : "Speaker"
-    }
-
-    private func commit(_ text: String) {
+    private func commit(_ text: String, index: Int? = nil) {
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         partialText = ""
         guard !words.isEmpty else { return }
-        emit(.committed(segment: segment(words, speaker: nameSpeaker(voiced), isProvisional: false)))
+        let finished = segment(words, isProvisional: false)
+        if let index, track.sourceType == .systemAudio { unlabeled[index] = finished }
+        emit(.committed(segment: finished))
         segmentId = UUID().uuidString
         speechStartMs = nil
-        voiced = Data()
+    }
+
+    /// The words are shown before anyone knows who said them, and the names follow.
+    private func label(_ index: Int, _ words: [ElevenLabsMessage.Word]) {
+        guard let line = unlabeled.removeValue(forKey: index) else { return }
+        let turns = SpeakerTurns.split(words)
+        guard turns.contains(where: { $0.speaker != nil }) else { return }
+        let first = turns.compactMap(\.start).first
+        var pieces: [TranscriptSegment] = []
+        for (position, turn) in turns.enumerated() {
+            let offset = turn.start.flatMap { start in first.map { Int64((start - $0) * 1_000) } } ?? 0
+            let start = min(line.endOffsetMs, max(pieces.last?.startOffsetMs ?? line.startOffsetMs, line.startOffsetMs + offset))
+            if let last = pieces.indices.last { pieces[last].endOffsetMs = max(pieces[last].startOffsetMs, start) }
+            let id = position == 0 ? line.id : UUID().uuidString
+            pieces.append(TranscriptSegment(
+                id: id, meetingId: line.meetingId, trackId: line.trackId, providerSegmentId: line.id,
+                speakerLabel: turn.speaker.map { speakers.label(for: $0) } ?? SpeakerLabel.others,
+                text: turn.text, startOffsetMs: start, endOffsetMs: line.endOffsetMs
+            ))
+        }
+        emit(.relabeled(segmentId: line.id, segments: pieces))
     }
 
     /// Words the user already saw are kept when the connection ends before they are final.
@@ -240,14 +264,14 @@ actor ElevenLabsTrackConnection {
         commit(partialText)
     }
 
-    private func segment(_ text: String, speaker: String, isProvisional: Bool) -> TranscriptSegment {
+    private func segment(_ text: String, isProvisional: Bool) -> TranscriptSegment {
         let start = speechStartMs ?? latestMs
         return TranscriptSegment(
             id: segmentId,
             meetingId: meetingId,
             trackId: track.id,
             providerSegmentId: segmentId,
-            speakerLabel: speaker,
+            speakerLabel: track.sourceType == .microphone ? SpeakerLabel.user : SpeakerLabel.others,
             text: text,
             startOffsetMs: start,
             endOffsetMs: max(start + 500, latestMs),

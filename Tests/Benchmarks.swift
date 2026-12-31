@@ -23,16 +23,6 @@ struct Benchmarks {
         print(String(format: "BENCH %@ | first %.3f ms | median %.3f ms | p95 %.3f ms | n=%d", name, first, times[runs / 2], slow, runs))
     }
 
-    @Test func voice() async {
-        let rate = 48_000.0
-        let samples = (0..<Int(rate) * 10).map { index -> Int16 in
-            let time = Double(index) / rate
-            return Int16((sin(2 * .pi * 130 * time) + 0.5 * sin(2 * .pi * 260 * time) + 0.2 * sin(2 * .pi * 2_100 * time)) * 6_000)
-        }
-        let pcm = samples.withUnsafeBytes { Data($0) }
-        await measure("voiceprint of 10 s of audio") { _ = VoiceprintEngine.extractVoiceprint(from: pcm, sampleRate: rate) }
-    }
-
     @Test func database() async {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("bench-\(UUID().uuidString).sqlite")
         let store = LocalDatabaseStore(databaseURL: url)

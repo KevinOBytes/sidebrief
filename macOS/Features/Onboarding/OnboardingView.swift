@@ -8,6 +8,7 @@ struct OnboardingView: View {
         case permissions
         case transcription
         case assistant
+        case profile
     }
 
     @State private var step = Step.permissions
@@ -33,6 +34,7 @@ struct OnboardingView: View {
             case .permissions: Form { PermissionRows(checks: checks) }.formStyle(.grouped).scrollContentBackground(.hidden)
             case .transcription: TranscriptionSettings().scrollContentBackground(.hidden)
             case .assistant: AssistantSettings().scrollContentBackground(.hidden)
+            case .profile: ProfileSettings().scrollContentBackground(.hidden)
             }
 
             HStack {
@@ -55,6 +57,7 @@ struct OnboardingView: View {
         case .permissions: "Let Sidebrief hear your meetings"
         case .transcription: "Choose who writes down what is said"
         case .assistant: "Choose who helps you answer"
+        case .profile: "Tell Sidebrief about you"
         }
     }
 
@@ -63,6 +66,7 @@ struct OnboardingView: View {
         case .permissions: "waveform"
         case .transcription: "text.quote"
         case .assistant: "sparkles"
+        case .profile: "person.crop.circle"
         }
     }
 
@@ -71,6 +75,7 @@ struct OnboardingView: View {
         case .permissions: "Recordings stay on this Mac, encrypted. You can change this later in Settings."
         case .transcription: "Apple's recognition is free and needs no key."
         case .assistant: "You need an API key for suggestions, questions, translation and summaries. Recording and Apple's transcription work without one."
+        case .profile: "Optional. Suggestions fit better when the assistant knows your role and what you are working on."
         }
     }
 }

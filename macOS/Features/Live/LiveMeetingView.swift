@@ -34,7 +34,7 @@ struct LiveMeetingView: View {
 
     /// Suggestion problems are shown beside the suggestions.
     private var shownProblems: [(MeetingProblem, String)] {
-        [.microphone, .systemAudio, .transcription, .translation, .memory].compactMap { problem in
+        [.microphone, .systemAudio, .transcription, .echo, .translation, .memory].compactMap { problem in
             live.problems[problem].map { (problem, $0) }
         }
     }
@@ -87,6 +87,8 @@ private struct ReadyView: View {
     @ObservedObject private var calendar = CalendarService.shared
     @State private var title = ""
     @State private var agenda = ""
+    @AppStorage(SettingsKey.settingsTab) private var settingsTab = SettingsTab.general
+    @State private var hasProfile = true
 
     var body: some View {
         Page(
@@ -106,8 +108,22 @@ private struct ReadyView: View {
                 .keyboardShortcut(.defaultAction)
                 .disabled(live.isActive)
             }
+            if !hasProfile {
+                RowGroup {
+                    DetailRow(title: "Tell Sidebrief about you", detail: "Your role and current focus make suggestions fit you better.") {
+                        SettingsLink { Text("Add") }
+                            // Settings opens on the page that was used last.
+                            .simultaneousGesture(TapGesture().onEnded { settingsTab = .profile })
+                            .accessibilityLabel("Add details about you")
+                    }
+                }
+            }
             upcoming
             recent
+        }
+        .onAppear { hasProfile = !AppSettings().profile.isEmpty }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            hasProfile = !AppSettings().profile.isEmpty
         }
     }
 
@@ -115,7 +131,7 @@ private struct ReadyView: View {
         RowGroup {
             field("Title") { TextField("Title", text: $title, prompt: hint("Optional")) }
             field("Agenda") {
-                TextField("Agenda", text: $agenda, prompt: hint("Optional, helps the summary"), axis: .vertical).lineLimit(1...6)
+                TextField("Agenda", text: $agenda, prompt: hint("Optional, helps the suggestions and the summary"), axis: .vertical).lineLimit(1...6)
             }
             if model.spaces.count > 1 { field("Space") { SpacePicker().fixedSize() } }
             field("Translate into") { TranslationPicker().fixedSize() }
@@ -336,13 +352,7 @@ private struct LiveTranscript: View {
         }
         .sheet(item: $speaker) { speaker in
             NameSpeakerView(label: speaker.label, knownNames: knownNames) { name in
-                SpeakerDiarizationService.shared.batchRenameSpeakers(
-                    meetingId: live.meeting?.id ?? "",
-                    spaceId: live.meeting?.spaceId,
-                    renames: [speaker.label: name],
-                    saveToDirectory: [speaker.label]
-                )
-                live.renameSpeaker(speaker.label, to: name)
+                if let meeting = live.meeting { model.nameSpeaker(speaker.label, to: name, in: meeting) }
             }
         }
     }

@@ -8,6 +8,7 @@ struct MeetingDetailView: View {
     private enum Tab {
         case summary
         case transcript
+        case help
     }
 
     @AppStorage("live_text_scale_preference") private var scale = TextScalePreference.regular
@@ -16,6 +17,8 @@ struct MeetingDetailView: View {
     @State private var segments: [TranscriptSegment] = []
     @State private var summary: MeetingSummary?
     @State private var chunks: [AudioChunk] = []
+    @State private var suggestions: [SuggestionCard] = []
+    @State private var chat: [ChatMessage] = []
     @State private var speaker: SpeakerToName?
     @State private var asksToDelete = false
     @State private var error: String?
@@ -35,6 +38,7 @@ struct MeetingDetailView: View {
             switch tab {
             case .summary: summaryView
             case .transcript: transcriptView
+            case .help: helpView
             }
         }
         .onAppear(perform: load)
@@ -67,12 +71,13 @@ struct MeetingDetailView: View {
             Picker("View", selection: $tab) {
                 Text("Summary").tag(Tab.summary)
                 Text("Transcript").tag(Tab.transcript)
+                Text("Assistant").tag(Tab.help)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .fixedSize()
             Button("Find", systemImage: "magnifyingglass") {
-                isFinding = tab == .summary || !isFinding
+                isFinding = tab != .transcript || !isFinding
                 tab = .transcript
             }
             .labelStyle(.iconOnly)
@@ -149,9 +154,66 @@ struct MeetingDetailView: View {
         }
     }
 
+    // MARK: - Suggestions and questions
+
+    private var helpView: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                if !chat.isEmpty {
+                    section("Your questions") {
+                        ForEach(chat) { message in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(message.sender == .user ? "You asked" : "Answer")
+                                    .font(.callout.weight(.semibold))
+                                    .foregroundStyle(.quiet)
+                                Text(message.text)
+                            }
+                        }
+                    }
+                }
+                if !suggestions.isEmpty {
+                    section("Suggested responses") {
+                        ForEach(suggestions) { card in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("\(card.createdAt.formatted(date: .omitted, time: .shortened)), \(card.detectedTopicOrQuestion)")
+                                    .font(.callout)
+                                    .foregroundStyle(.quiet)
+                                Text(card.primaryResponse.text)
+                                if let translation = card.primaryResponse.translation {
+                                    Text(translation).foregroundStyle(.translated)
+                                }
+                                if !card.evidenceQuotes.isEmpty {
+                                    Text("From \(Set(card.evidenceQuotes.map(\.sourceTitle)).sorted().joined(separator: ", "))")
+                                        .font(.callout)
+                                        .foregroundStyle(.quiet)
+                                }
+                            }
+                        }
+                    }
+                }
+                if chat.isEmpty, suggestions.isEmpty {
+                    Text("There were no suggestions or questions in this meeting.").foregroundStyle(.quiet)
+                }
+            }
+            .textSelection(.enabled)
+            .frame(maxWidth: 680, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(title).font(.headline).accessibilityAddTraits(.isHeader)
+            content()
+        }
+    }
+
     // MARK: - Actions
 
     private func load() {
+        suggestions = model.store.getSuggestions(meetingId: meeting.id)
+        chat = model.store.getChat(meetingId: meeting.id)
         title = meeting.title
         segments = model.store.getTranscriptSegments(meetingId: meeting.id).filter { !$0.isProvisional }
         summary = model.store.getSummary(meetingId: meeting.id)
@@ -164,10 +226,7 @@ struct MeetingDetailView: View {
     }
 
     private func rename(_ label: String, to name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        SpeakerDiarizationService.shared.batchRenameSpeakers(
-            meetingId: meeting.id, spaceId: meeting.spaceId, renames: [label: name], saveToDirectory: [label]
-        )
+        model.nameSpeaker(label, to: name, in: meeting)
         segments = model.store.getTranscriptSegments(meetingId: meeting.id).filter { !$0.isProvisional }
     }
 

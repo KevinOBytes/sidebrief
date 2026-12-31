@@ -62,6 +62,21 @@ struct UIExperienceTests {
         #expect(String(marked.characters) == "Test, test and TEST")
     }
 
+    @Test("A new suggestion waits until the one on the screen can be read")
+    func readingTime() {
+        func card(_ id: String, _ reason: TriggerReason) -> SuggestionCard {
+            SuggestionCard(
+                id: id, meetingId: "m", contextRevision: 0, triggerReason: reason, detectedTopicOrQuestion: "",
+                primaryResponse: SuggestionAlternative(label: "", text: "")
+            )
+        }
+        let shown = card("a", .question)
+        #expect(ReadingTime.left(before: card("b", .cadence), replaces: shown, shownFor: 5) == 15)
+        #expect(ReadingTime.left(before: card("b", .question), replaces: shown, shownFor: 9) == 0)
+        #expect(ReadingTime.left(before: card("b", .shortcut), replaces: shown, shownFor: 0) == 0)
+        #expect(ReadingTime.left(before: card("a", .question), replaces: shown, shownFor: 0) == 0)
+    }
+
     @Test("Costs are shown in whole cents")
     func costText() {
         #expect(MeetingFormat.cost(0.004) == "under $0.01")

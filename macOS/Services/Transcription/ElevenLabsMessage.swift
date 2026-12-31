@@ -11,9 +11,22 @@ enum ElevenLabsMessage: Equatable, Sendable {
         case ignorable
     }
 
+    /// One word, or the space between two, with the service's own name for who said it.
+    struct Word: Equatable, Sendable {
+        let text: String
+        var isSpacing = false
+        /// In seconds from the start of the session, when it is known.
+        var start: Double?
+        /// Nil while nobody can say who it was.
+        var speaker: String?
+    }
+
     case sessionStarted
     case partial(String)
-    case committed(String)
+    /// `index` is there when speaker labels follow in a `diarized` message with the same number.
+    case committed(String, index: Int?)
+    case diarized(index: Int, words: [Word])
+    case speakersMerged(from: String, into: String)
     case failure(Failure, detail: String)
 
     /// Returns nil for messages the app has no use for.
@@ -29,7 +42,14 @@ enum ElevenLabsMessage: Equatable, Sendable {
         case "partial_transcript":
             self = .partial(words)
         case "committed_transcript":
-            self = .committed(words)
+            self = .committed(words, index: json["segment_index"] as? Int)
+        case "diarized_transcript":
+            guard let index = json["segment_index"] as? Int else { return nil }
+            self = .diarized(index: index, words: (json["words"] as? [[String: Any]] ?? []).compactMap(Self.word))
+        case "speakers_merged":
+            guard let from = json["from_speaker_id"] as? String, let into = json["to_speaker_id"] as? String,
+                  from != into else { return nil }
+            self = .speakersMerged(from: from, into: into)
         case "auth_error":
             self = .failure(.fatal, detail: "ElevenLabs refused the API key. Check it in Settings.")
         case "quota_exceeded":
@@ -46,6 +66,14 @@ enum ElevenLabsMessage: Equatable, Sendable {
             guard json["error"] != nil || type.hasSuffix("error") else { return nil }
             self = .failure(.endsSession(isRoutine: false), detail: detail)
         }
+    }
+
+    private static func word(_ json: [String: Any]) -> Word? {
+        guard let text = json["text"] as? String else { return nil }
+        return Word(
+            text: text, isSpacing: json["type"] as? String == "spacing",
+            start: json["start"] as? Double, speaker: json["speaker_id"] as? String
+        )
     }
 
     static func audio(_ pcm: Data, sampleRate: Int, commit: Bool = false) -> String {

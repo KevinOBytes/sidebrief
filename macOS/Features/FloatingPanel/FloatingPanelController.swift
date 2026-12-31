@@ -31,12 +31,16 @@ final class FloatingPanelController {
         return panel
     }
 
-    func toggle(@ViewBuilder _ content: () -> some View) {
-        if panel.isVisible {
-            panel.orderOut(nil)
-        } else {
-            panel.contentView = NSHostingView(rootView: content())
-            panel.orderFrontRegardless()
-        }
+    var isVisible: Bool { panel.isVisible }
+
+    /// Doesn't take the keyboard away from the app the user is in.
+    func show(@ViewBuilder _ content: () -> some View) {
+        guard !panel.isVisible else { return }
+        panel.contentView = NSHostingView(rootView: content())
+        panel.orderFrontRegardless()
+    }
+
+    func hide() {
+        panel.orderOut(nil)
     }
 }

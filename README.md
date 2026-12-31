@@ -20,16 +20,18 @@ You can also [build it yourself](#build-and-test).
 | --- | --- |
 | **Record** | Two separate tracks: you, and the other people in the call. Saved every two seconds, always encrypted, with the key in your Keychain. |
 | **Transcribe** | Live, with Apple's speech recognition (free, no key), ElevenLabs Scribe or OpenAI Whisper. |
-| **Name speakers** | Tells voices apart on your Mac. Name someone once and Sidebrief suggests that name next time. A match is a guess. |
-| **Suggest** | A response when someone asks a question, about every ten seconds while people talk, or when you press Control-Option-Space in any app. |
-| **Answer** | Ask your own questions about the meeting, during it or after it. |
-| **Translate** | Shows each finished sentence in your language under the original. |
-| **Remember** | Searches Markdown notes (MEMORY.md, AGENTS.md, SOUL.md), Hermes memory, Claude Code sessions, a ChatGPT export and a Honcho server. |
+| **Name speakers** | With ElevenLabs, the other people get their own labels as they talk. Click a label to name it. Apple and Whisper show everyone else as "Others". |
+| **Suggest** | A response when someone asks a question, about every ten seconds while people talk, or when you press Control-Option-Space in any app. The floating panel opens with the recording and shows one short response; the rest is under More. |
+| **Answer** | Ask your own questions about the meeting, during it or after it. Suggestions, questions and answers are kept with the meeting. |
+| **Know you** | Your role, work and current focus shape what is suggested. Settings, About you. Optional. |
+| **Translate** | Shows each finished sentence in your language under the original, and what a suggested response means. |
+| **Remember** | Searches earlier meetings in the same space, Markdown notes (MEMORY.md, AGENTS.md, SOUL.md), Hermes memory, Claude Code sessions, a ChatGPT export and a Honcho server. |
 | **Summarize** | Overview, decisions, actions and open questions, each linked to the moment it was said. |
 | **Export** | PDF, Markdown, plain text, SRT, JSON, and the recording as WAV. |
 
-Quotes shown with a suggestion are checked against the transcript or the note they name. A quote that isn't there is
-left out, and an answer without a source is labelled as the model's own idea.
+A response appears as soon as it is written and its quotes are checked, and the alternatives follow. Each quote is compared
+with the transcript or the note it names. A quote that isn't there is left out, and an answer without a source is labelled
+as the model's own idea.
 
 When something fails, the meeting screen says what and why. Recording goes on without the network, without an API key and
 with only one of the two sources working.
@@ -38,8 +40,8 @@ with only one of the two sources working.
 
 1. Open the app. It asks for the microphone, for the Mac's sound (macOS calls this screen recording)
    and for speech recognition. Reopen Sidebrief after you allow the Mac's sound.
-2. Choose a transcription service. Apple's needs no key and listens for one language at a time. ElevenLabs is better when
-   people switch languages.
+2. Choose a transcription service. Apple's needs no key, listens for one language at a time and can't tell the other
+   people apart. ElevenLabs can, and is better when people switch languages.
 3. Add an API key for suggestions, questions, translation and summaries. OpenRouter covers ChatGPT, Claude and Gemini with
    one key. A local server with an OpenAI-compatible address, such as Ollama, also works.
 4. Open Memory and connect the sources you want. Nothing is connected for you, and each source works only in the spaces you
@@ -63,7 +65,8 @@ sources and allowed services. A meeting never searches the memory of another spa
 
 - Audio goes to ElevenLabs or OpenAI when you choose one of them. Apple's recognition runs on your Mac when macOS supports
   that for your language. Otherwise the audio goes to Apple.
-- The recent transcript, and short memory passages that match it, go to the AI service you choose. Likely passwords and
+- The recent transcript, notes on the earlier part, the agenda, what you wrote in About you, and short memory passages that
+  match go to the AI service you choose. Passages can come from earlier meetings in the same space. Likely passwords and
   keys are removed first. That removal catches common formats, not every secret.
 - Search words from the meeting go to your Honcho server when it is connected.
 - Finished transcripts, summaries and saved facts go to your own Sidebrief server only when you enter its address and
@@ -111,7 +114,7 @@ xcrun notarytool store-credentials "sidebrief-notary" --apple-id "YOUR_APPLE_ID"
 | `macOS/App` | The app itself: windows, menus and the menu bar item |
 | `macOS/Features` | Screens |
 | `macOS/Services/Meeting` | `LiveMeeting`, which runs a meeting from start to finish |
-| `macOS/Services/Audio` | Recording, playback, export and voices |
+| `macOS/Services/Audio` | Recording, playback and export |
 | `macOS/Services/Transcription` | Apple, ElevenLabs and Whisper |
 | `macOS/Services/Assistance` | Suggestions, questions, translation and summaries |
 | `macOS/Services/Memory` | Notes, Claude, ChatGPT and Honcho |
@@ -125,6 +128,8 @@ instead. Never attach a recording, a transcript or a key.
 
 ## Not there yet
 
+- After a lost connection ElevenLabs can't say who is who, so a person can get a new number. Give both the same name.
+- On loudspeakers, repeated lines are left out by comparing words and time. Short ones can slip through. Headphones avoid it.
 - Email, Google Drive, Slack and GitHub are not used in meetings.
 - Transcripts and summaries in the local database are not encrypted by Sidebrief. Use FileVault.
 

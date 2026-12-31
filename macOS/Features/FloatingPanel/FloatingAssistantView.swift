@@ -23,7 +23,7 @@ struct FloatingAssistantView: View {
 
             Divider()
 
-            ForEach([MeetingProblem.microphone, .systemAudio, .transcription, .suggestions], id: \.self) { problem in
+            ForEach([MeetingProblem.microphone, .systemAudio, .transcription, .suggestions, .translation, .memory], id: \.self) { problem in
                 if let text = live.problems[problem] { ProblemRow(problem: problem, text: text, isNarrow: true) }
             }
 

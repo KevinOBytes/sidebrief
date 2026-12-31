@@ -167,6 +167,14 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             created_at REAL,
             updated_at REAL
         );
+
+        CREATE TABLE IF NOT EXISTS local_assistant_items (
+            id TEXT PRIMARY KEY,
+            meeting_id TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            content_json TEXT NOT NULL,
+            created_at REAL
+        );
         """
         queue.sync {
             sqlite3_exec(db, sql, nil, nil, nil)
@@ -190,6 +198,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS summaries_by_meeting ON local_summaries (meeting_id);
             CREATE INDEX IF NOT EXISTS chunks_by_meeting ON local_audio_chunks (meeting_id, sequence_number);
             CREATE INDEX IF NOT EXISTS outbox_by_item ON sync_outbox (entity_id);
+            CREATE INDEX IF NOT EXISTS assistant_items_by_meeting ON local_assistant_items (meeting_id, created_at);
             """, nil, nil, nil)
         }
     }
@@ -407,6 +416,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
                 sqlite3_step(stmtChunks)
             }
             sqlite3_finalize(stmtChunks)
+            run("DELETE FROM local_assistant_items WHERE meeting_id = ?;", with: [id])
         }
         enqueueOutbox(.deletedMeeting, entityId: id, spaceId: spaceId)
     }
@@ -517,6 +527,75 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             sqlite3_finalize(stmt)
         }
         enqueueFinishedMeeting(meetingId)
+    }
+
+    public func deleteTranscriptSegments(ids: [String]) {
+        queue.sync {
+            for id in ids { run("DELETE FROM local_transcript_segments WHERE id = ?;", with: [id]) }
+        }
+    }
+
+    // MARK: - Suggestions and Questions
+
+    private enum AssistantItemKind: String {
+        case suggestion
+        case chat
+    }
+
+    /// Saving a card again replaces it, because a card is shown before all of it has arrived.
+    public func saveSuggestion(_ card: SuggestionCard) {
+        saveAssistantItem(card, id: card.id, meetingId: card.meetingId, kind: .suggestion, createdAt: card.createdAt)
+    }
+
+    public func getSuggestions(meetingId: String) -> [SuggestionCard] {
+        assistantItems(meetingId: meetingId, kind: .suggestion)
+    }
+
+    public func saveChatMessage(_ message: ChatMessage) {
+        saveAssistantItem(message, id: message.id, meetingId: message.meetingId, kind: .chat, createdAt: message.createdAt)
+    }
+
+    public func getChat(meetingId: String) -> [ChatMessage] {
+        assistantItems(meetingId: meetingId, kind: .chat)
+    }
+
+    private func saveAssistantItem(
+        _ item: some Encodable, id: String, meetingId: String, kind: AssistantItemKind, createdAt: Date
+    ) {
+        guard let json = (try? JSONEncoder().encode(item)).map({ String(decoding: $0, as: UTF8.self) }) else { return }
+        let sql = """
+        INSERT INTO local_assistant_items (id, meeting_id, kind, content_json, created_at) VALUES (?, ?, ?, ?, ?)
+        ON CONFLICT(id) DO UPDATE SET content_json = excluded.content_json;
+        """
+        queue.sync {
+            var stmt: OpaquePointer?
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                for (index, value) in [id, meetingId, kind.rawValue, json].enumerated() {
+                    sqlite3_bind_text(stmt, Int32(index + 1), value, -1, SQLITE_TRANSIENT)
+                }
+                sqlite3_bind_double(stmt, 5, createdAt.timeIntervalSince1970)
+                sqlite3_step(stmt)
+            }
+            sqlite3_finalize(stmt)
+        }
+    }
+
+    private func assistantItems<Item: Decodable>(meetingId: String, kind: AssistantItemKind) -> [Item] {
+        let sql = "SELECT content_json FROM local_assistant_items WHERE meeting_id = ? AND kind = ? ORDER BY created_at ASC, rowid ASC;"
+        return queue.sync {
+            var stmt: OpaquePointer?
+            var items: [Item] = []
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, meetingId, -1, SQLITE_TRANSIENT)
+                sqlite3_bind_text(stmt, 2, kind.rawValue, -1, SQLITE_TRANSIENT)
+                while sqlite3_step(stmt) == SQLITE_ROW {
+                    guard let text = sqlite3_column_text(stmt, 0) else { continue }
+                    if let item = try? JSONDecoder().decode(Item.self, from: Data(String(cString: text).utf8)) { items.append(item) }
+                }
+            }
+            sqlite3_finalize(stmt)
+            return items
+        }
     }
 
     public func getUniqueSpeakersInMeeting(meetingId: String) -> [String] {

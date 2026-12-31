@@ -327,14 +327,19 @@ public enum TriggerReason: String, Codable, Sendable {
 public struct SuggestionAlternative: Identifiable, Codable, Sendable, Hashable {
     public let id: String
     public var label: String // "Direct answer", "Clarify", "Alternative", "Risk", etc.
-    public var text: String // 25-60 words
+    public var text: String
     public var rationale: String?
+    /// The text in the user's own language, when the meeting is held in another one and translation is on.
+    public var translation: String?
 
-    public init(id: String = UUID().uuidString, label: String, text: String, rationale: String? = nil) {
+    public init(
+        id: String = UUID().uuidString, label: String, text: String, rationale: String? = nil, translation: String? = nil
+    ) {
         self.id = id
         self.label = label
         self.text = text
         self.rationale = rationale
+        self.translation = translation
     }
 }
 

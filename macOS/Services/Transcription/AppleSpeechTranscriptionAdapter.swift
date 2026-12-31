@@ -36,12 +36,9 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
         var preRollBuffer: Data = Data()
         let maxPreRollBytes: Int = Int(AudioCaptureService.sampleRate) * MemoryLayout<Int16>.size / 4
 
-        // Utterance accumulation for speaker diarization
-        var utterancePCMData: Data = Data()
-        /// The guess for the unfinished line, and how much audio it was based on.
-        var provisionalSpeaker: (name: String, bytes: Int)?
-        let bytesPerSecond: Int = Int(AudioCaptureService.sampleRate) * MemoryLayout<Int16>.size
-        var maxUtteranceBytes: Int { bytesPerSecond * 10 }
+        /// Apple doesn't tell voices apart, so everyone on the other side shares one label.
+        var speakerLabel: String { isMic ? SpeakerLabel.user : SpeakerLabel.others }
+        var hasProblem = false
 
         var silenceTimer: Task<Void, Never>?
 
@@ -56,6 +53,8 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
     private var sessions: [String: TrackSession] = [:]
     private var recognizer: SFSpeechRecognizer?
     private var isClosing: Bool = false
+    /// The end of the audio, silence, a timeout and a cancelled task.
+    private static let routineErrors: Set<Int> = [209, 1110, 203, 216]
 
     // Acoustic Gating: realistic noise floor threshold (-64 dBFS)
     private let silenceFloorRMS: Double = 20.0
@@ -174,7 +173,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
             // Speech is active (or in an inter-word pause within hangover)
             if session.currentRequest == nil {
                 let timeSinceError = now.timeIntervalSince(session.lastErrorTime)
-                guard timeSinceError >= 0.20 else { return }
+                guard timeSinceError >= (session.hasProblem ? 1 : 0.2) else { return }
                 self.spawnRecognitionTask_locked(for: session)
 
                 // Inject pre-roll buffer to preserve leading consonant phonemes on utterance onset
@@ -182,7 +181,6 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                     let preRollSamples = session.preRollBuffer.count / MemoryLayout<Int16>.size
                     if preRollSamples > 0 {
                         self.appendPCMData(session.preRollBuffer, sampleCount: preRollSamples, to: req)
-                        session.utterancePCMData.append(session.preRollBuffer)
                     }
                     session.preRollBuffer = Data()
                 }
@@ -190,9 +188,6 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
 
             guard let req = session.currentRequest else { return }
             self.appendPCMData(pcmData, sampleCount: sampleCount, to: req)
-            if session.utterancePCMData.count < session.maxUtteranceBytes {
-                session.utterancePCMData.append(pcmData)
-            }
 
             // Apple SFSpeechRecognitionTask max recommended duration is ~45-60 seconds.
             // If the current task has been running > 45 seconds with active text, roll over smoothly.
@@ -213,27 +208,12 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
 
             let text = session.lastEmittedText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !text.isEmpty {
-                let durationSec = Double(max(500, session.latestOffsetMs - session.segmentStartOffsetMs)) / 1000.0
-                let speaker: String
-                if session.isMic {
-                    speaker = "You"
-                } else {
-                    speaker = SpeakerDiarizationService.shared.attributeSpeaker(
-                        meetingId: session.meetingId,
-                        isMic: false,
-                        pcmData: session.utterancePCMData,
-                        sampleRate: AudioCaptureService.sampleRate,
-                        segmentDurationSeconds: durationSec,
-                        isFinal: true
-                    )
-                }
-
                 let segment = TranscriptSegment(
                     id: session.currentSegmentId,
                     meetingId: session.meetingId,
                     trackId: session.trackId,
                     providerSegmentId: session.currentSegmentId,
-                    speakerLabel: speaker,
+                    speakerLabel: session.speakerLabel,
                     text: text,
                     startOffsetMs: session.segmentStartOffsetMs,
                     endOffsetMs: max(session.segmentStartOffsetMs + 500, session.latestOffsetMs),
@@ -312,27 +292,12 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
 
         let text = session.lastEmittedText.trimmingCharacters(in: .whitespacesAndNewlines)
         if !text.isEmpty {
-            let durationSec = Double(max(500, session.latestOffsetMs - session.segmentStartOffsetMs)) / 1000.0
-            let speaker: String
-            if session.isMic {
-                speaker = "You"
-            } else {
-                speaker = SpeakerDiarizationService.shared.attributeSpeaker(
-                    meetingId: session.meetingId,
-                    isMic: false,
-                    pcmData: session.utterancePCMData,
-                    sampleRate: AudioCaptureService.sampleRate,
-                    segmentDurationSeconds: durationSec,
-                    isFinal: true
-                )
-            }
-
             let segment = TranscriptSegment(
                 id: session.currentSegmentId,
                 meetingId: session.meetingId,
                 trackId: session.trackId,
                 providerSegmentId: session.currentSegmentId,
-                speakerLabel: speaker,
+                speakerLabel: session.speakerLabel,
                 text: text,
                 startOffsetMs: session.segmentStartOffsetMs,
                 endOffsetMs: max(session.segmentStartOffsetMs + 500, session.latestOffsetMs),
@@ -341,8 +306,6 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
             continuation.yield(.committed(segment: segment))
         }
 
-        session.utterancePCMData = Data()
-        session.provisionalSpeaker = nil
         session.currentRequest?.endAudio()
         session.currentTask?.finish()
 
@@ -364,31 +327,17 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
 
             if let result = result {
                 let transcription = result.bestTranscription.formattedString.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !transcription.isEmpty else { return }
+                guard !transcription.isEmpty else {
+                    if result.isFinal { commitAndRollover_locked(for: session) }
+                    return
+                }
 
                 session.lastEmittedText = transcription
 
-                let speaker: String
-                if session.isMic {
-                    speaker = "You"
-                } else {
-                    // Partial results arrive several times a second. The voice is compared again only
-                    // after another second of audio, and always for the finished line.
-                    if !result.isFinal, let guess = session.provisionalSpeaker,
-                       session.utterancePCMData.count - guess.bytes < session.bytesPerSecond {
-                        speaker = guess.name
-                    } else if session.utterancePCMData.count >= 3200 {
-                        speaker = SpeakerDiarizationService.shared.attributeSpeaker(
-                            meetingId: session.meetingId,
-                            isMic: false,
-                            pcmData: session.utterancePCMData,
-                            sampleRate: AudioCaptureService.sampleRate,
-                            isFinal: result.isFinal
-                        )
-                        session.provisionalSpeaker = (speaker, session.utterancePCMData.count)
-                    } else {
-                        speaker = "Speaker 1"
-                    }
+                if session.hasProblem {
+                    // Words arrive again, so whatever was wrong is over.
+                    session.hasProblem = false
+                    continuation.yield(.started(trackId: session.trackId))
                 }
 
                 if result.isFinal {
@@ -401,7 +350,7 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                         meetingId: session.meetingId,
                         trackId: session.trackId,
                         providerSegmentId: session.currentSegmentId,
-                        speakerLabel: speaker,
+                        speakerLabel: session.speakerLabel,
                         text: transcription,
                         startOffsetMs: session.segmentStartOffsetMs,
                         endOffsetMs: max(session.segmentStartOffsetMs + 500, session.latestOffsetMs),
@@ -416,15 +365,13 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                     session.currentTaskId = UUID()
                     session.currentRequest = nil
                     session.currentTask = nil
-                    session.utterancePCMData = Data()
-                    session.provisionalSpeaker = nil
                 } else {
                     let seg = TranscriptSegment(
                         id: session.currentSegmentId,
                         meetingId: session.meetingId,
                         trackId: session.trackId,
                         providerSegmentId: session.currentSegmentId,
-                        speakerLabel: speaker,
+                        speakerLabel: session.speakerLabel,
                         text: transcription,
                         startOffsetMs: session.segmentStartOffsetMs,
                         endOffsetMs: max(session.segmentStartOffsetMs + 500, session.latestOffsetMs),
@@ -450,22 +397,12 @@ public final class AppleSpeechTranscriptionAdapter: NSObject, TranscriptionServi
                 }
             } else if let error = error as NSError?, !isClosing {
                 session.lastErrorTime = Date()
-                if error.code == 209 {
-                    // Normal audio buffer completion
-                    return
-                } else if error.code == 1110 {
-                    // No speech detected during interval: clean up request so next incoming speech chunk spawns cleanly
-                    session.currentRequest = nil
-                    session.currentTask = nil
-                } else if error.code == 203 || error.code == 216 {
-                    // Timeout or cancelled: commit any captured text, or clean up request
-                    if !session.lastEmittedText.isEmpty {
-                        self.commitAndRollover_locked(for: session)
-                    } else {
-                        session.currentRequest = nil
-                        session.currentTask = nil
-                    }
-                } else {
+                // Whatever went wrong, this task is over. Keep the words it had and let the next speech start a new one,
+                // or this side of the call would stay silent for the rest of the meeting.
+                let isRoutine = Self.routineErrors.contains(error.code)
+                self.commitAndRollover_locked(for: session)
+                if !isRoutine {
+                    session.hasProblem = true
                     continuation.yield(.error(trackId: session.trackId, message: error.localizedDescription))
                 }
             }

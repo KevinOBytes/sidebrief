@@ -10,7 +10,7 @@ struct MemoryView: View {
     var body: some View {
         Page(
             title: "Memory",
-            about: "Your notes and past AI sessions help Sidebrief answer. They are searched on this Mac, and only short matching passages go to your AI model, with likely passwords and keys removed."
+            about: "Your notes, past AI sessions and earlier meetings in the same space help Sidebrief answer. They are searched on this Mac, and only short matching passages go to your AI model, with likely passwords and keys removed."
         ) {
             sources
             facts
@@ -187,7 +187,7 @@ private struct ConnectionEditor: View {
 
     private var help: String {
         switch connection.kind {
-        case .facts: ""
+        case .facts, .meetings: ""
         case .notes: "Choose a Markdown file such as MEMORY.md, AGENTS.md or SOUL.md, or a folder that holds them."
         case .claudeSessions: "Choose the folder where Claude Code keeps its sessions, usually ~/.claude/projects."
         case .chatGPTExport: "In ChatGPT, open Settings, Data controls, Export data. Unpack the file you get by email and choose conversations.json."

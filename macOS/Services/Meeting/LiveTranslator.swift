@@ -45,6 +45,16 @@ final class LiveTranslator {
         startIfIdle()
     }
 
+    /// Translates the parts of a line that was cut where the speaker changed, in place of the whole line.
+    func replace(_ id: String, with lines: [TranscriptSegment]) {
+        remove([id])
+        lines.forEach(add)
+    }
+
+    func remove(_ ids: [String]) {
+        waiting.removeAll { ids.contains($0.id) }
+    }
+
     /// Lets the last lines finish, but not for longer than the user wants to wait.
     func finish(within limit: Duration) async {
         let deadline = ContinuousClock.now + limit
@@ -68,8 +78,8 @@ final class LiveTranslator {
                 let result = try await translate(batch, LanguageChoice.name(for: language))
                 onUsage?(result.usage)
                 guard !Task.isCancelled else { return }
-                let done = Set(batch.map(\.id))
-                waiting.removeAll { done.contains($0.id) }
+                // A line that was cut in the meantime keeps its ID but has other words, and still has to be translated.
+                waiting.removeAll { line in batch.contains { $0.id == line.id && $0.text == line.text } }
                 report(nil)
                 if !result.value.isEmpty { onTranslated?(result.value) }
             } catch {

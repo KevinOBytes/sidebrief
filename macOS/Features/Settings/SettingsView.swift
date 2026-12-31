@@ -1,23 +1,30 @@
 import SwiftUI
 
+enum SettingsTab: String {
+    case general, profile, transcription, assistant, audio, spaces, server
+}
+
 public struct SettingsView: View {
+    @AppStorage(SettingsKey.settingsTab) private var tab = SettingsTab.general
+
     public init() {}
 
     public var body: some View {
-        TabView {
-            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }
-            TranscriptionSettings().tabItem { Label("Transcription", systemImage: "waveform") }
-            AssistantSettings().tabItem { Label("Assistant", systemImage: "sparkles") }
-            AudioSettings().tabItem { Label("Audio", systemImage: "mic") }
-            SpaceSettings().tabItem { Label("Spaces", systemImage: "square.stack") }
-            ServerSettings().tabItem { Label("Server", systemImage: "server.rack") }
+        TabView(selection: $tab) {
+            GeneralSettings().tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
+            ProfileSettings().tabItem { Label("About you", systemImage: "person.crop.circle") }.tag(SettingsTab.profile)
+            TranscriptionSettings().tabItem { Label("Transcription", systemImage: "waveform") }.tag(SettingsTab.transcription)
+            AssistantSettings().tabItem { Label("Assistant", systemImage: "sparkles") }.tag(SettingsTab.assistant)
+            AudioSettings().tabItem { Label("Audio", systemImage: "mic") }.tag(SettingsTab.audio)
+            SpaceSettings().tabItem { Label("Spaces", systemImage: "square.stack") }.tag(SettingsTab.spaces)
+            ServerSettings().tabItem { Label("Server", systemImage: "server.rack") }.tag(SettingsTab.server)
         }
         .frame(width: 620, height: 520)
     }
 }
 
 private struct GeneralSettings: View {
-    @AppStorage(SettingsKey.userName) private var userName = ""
+    @AppStorage(SettingsKey.opensPanel) private var opensPanel = true
     @AppStorage("live_text_scale_preference") private var scale = TextScalePreference.regular
     @ObservedObject private var launch = LaunchAtLoginManager.shared
     @ObservedObject private var credentials = CredentialStore.shared
@@ -25,7 +32,11 @@ private struct GeneralSettings: View {
 
     var body: some View {
         Form {
-            TextField("Your name", text: $userName, prompt: Text(NSFullUserName()))
+            Section {
+                Toggle("Open the floating panel when a recording starts", isOn: $opensPanel)
+            } footer: {
+                Text("The panel shows suggestions above your call. People can see it when you share your whole screen.").footnote()
+            }
             Picker("Text size in meetings", selection: $scale) {
                 Text("Small").tag(TextScalePreference.compact)
                 Text("Medium").tag(TextScalePreference.regular)
@@ -57,6 +68,38 @@ private struct GeneralSettings: View {
     }
 }
 
+/// Who the user is, so that suggestions fit them. All of it is optional.
+struct ProfileSettings: View {
+    @AppStorage(SettingsKey.userName) private var name = ""
+    @AppStorage(SettingsKey.profileRole) private var role = ""
+    @AppStorage(SettingsKey.profileOrganization) private var organization = ""
+    @AppStorage(SettingsKey.profileWork) private var work = ""
+    @AppStorage(SettingsKey.profileFocus) private var focus = ""
+    @AppStorage(SettingsKey.profileOther) private var other = ""
+
+    var body: some View {
+        Form {
+            Section {
+                TextField("Your name", text: $name, prompt: Text(NSFullUserName()))
+                TextField("Role", text: $role, prompt: Text("For example, head of security"))
+                TextField("Company or organization", text: $organization, prompt: Text("Where you work"))
+            }
+            Section {
+                long("What you do", $work, "What you are responsible for, and for whom")
+                long("Focus right now", $focus, "The project, goal or problem that matters most at the moment")
+                long("Anything else", $other, "Your background, age, pronouns, or how you like to come across")
+            } footer: {
+                Text("Everything here is optional and saved on this Mac. It is sent to your AI service with suggestions, questions and summaries, so leave out what it shouldn't know. Changes apply at once, also during a meeting. Instructions for one kind of meeting belong in Spaces.").footnote()
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func long(_ title: String, _ text: Binding<String>, _ example: String) -> some View {
+        TextField(title, text: text, prompt: Text(example), axis: .vertical).lineLimit(2...5)
+    }
+}
+
 struct TranscriptionSettings: View {
     @AppStorage(SettingsKey.transcription) private var provider = STTProviderType.appleSpeech
     @AppStorage(SettingsKey.spokenLanguage) private var language = ""
@@ -71,7 +114,10 @@ struct TranscriptionSettings: View {
                 }
                 switch provider {
                 case .appleSpeech: EmptyView()
-                case .elevenlabs: SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: Text("Paste your key"))
+                case .elevenlabs:
+                    SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: Text("Paste your key"))
+                    ConnectionCheck { try await ElevenLabsStreamingSTTAdapter(apiKey: elevenLabsKey).check() }
+                        .disabled(elevenLabsKey.isEmpty)
                 case .whisper: SecureField("OpenAI API key", text: $openAIKey, prompt: Text("Paste your key"))
                 }
             } footer: {
@@ -92,14 +138,15 @@ struct TranscriptionSettings: View {
 
     private var about: String {
         switch provider {
-        case .appleSpeech: "Free, and works on this Mac when the language supports it. It listens for one language at a time."
-        case .elevenlabs: "The best choice for meetings in more than one language. Audio is sent to ElevenLabs, at about $0.44 for each hour of meeting. Words in a space's vocabulary add about 20%."
-        case .whisper: "Audio is sent to OpenAI every few seconds, so text appears later than with the others."
+        case .appleSpeech: "Free, and works on this Mac when the language supports it. It listens for one language at a time and can't tell the other people apart."
+        case .elevenlabs: "Tells the other people apart, and works in meetings with more than one language. Audio is sent to ElevenLabs, at about $0.44 for each hour of meeting. Words in a space's vocabulary add about 20%."
+        case .whisper: "Audio is sent to OpenAI every few seconds, so text appears later than with the others. It can't tell the other people apart."
         }
     }
 }
 
 struct AssistantSettings: View {
+    @EnvironmentObject private var model: AppModel
     @AppStorage(SettingsKey.assistantProvider) private var provider = LLMProviderType.openrouter
     @AppStorage(SettingsKey.customEndpoint) private var endpoint = ""
     @AppStorage(SettingsKey.suggestionInterval) private var interval = 10.0
@@ -140,7 +187,12 @@ struct AssistantSettings: View {
                 Text("Every 20 seconds").tag(20.0)
                 Text("Every minute").tag(60.0)
             }
-            ConnectionCheck()
+            // One short question, which costs next to nothing.
+            ConnectionCheck {
+                let assistant = MeetingSetup.assistant(settings: AppSettings(), space: model.activeSpace)
+                let question = ChatMessage(meetingId: "", sender: .user, text: "Reply with the word ready.")
+                _ = try await assistant.answer(history: [question], transcript: [], memory: [], guidance: "")
+            }
         }
         .formStyle(.grouped)
     }
@@ -206,9 +258,9 @@ private struct ModelPicker: View {
     }
 }
 
-/// Asks the model one short question, so a wrong key shows up here and not in a meeting.
+/// Tries a service, so a wrong key shows up here and not in a meeting.
 struct ConnectionCheck: View {
-    @EnvironmentObject private var model: AppModel
+    let test: @MainActor () async throws -> Void
     @State private var result: String?
     @State private var worked = false
     @State private var isChecking = false
@@ -228,11 +280,9 @@ struct ConnectionCheck: View {
     private func check() {
         isChecking = true
         result = nil
-        let assistant = MeetingSetup.assistant(settings: AppSettings(), space: model.activeSpace)
         Task {
             do {
-                let question = ChatMessage(meetingId: "", sender: .user, text: "Reply with the word ready.")
-                _ = try await assistant.answer(history: [question], transcript: [], memory: [], guidance: "")
+                try await test()
                 worked = true
                 result = "It works."
             } catch {
