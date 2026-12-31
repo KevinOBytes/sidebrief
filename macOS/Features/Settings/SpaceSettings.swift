@@ -93,7 +93,7 @@ private struct SpaceEditor: View {
                     }
                 }
                 HStack {
-                    TextField("New word", text: $newWord, prompt: Text("A name, product or term"))
+                    TextField("New word", text: $newWord, prompt: .hint("A name, product or term"))
                         .labelsHidden()
                         .multilineTextAlignment(.leading)
                         .textFieldStyle(.roundedBorder)

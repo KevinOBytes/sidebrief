@@ -35,7 +35,12 @@ struct MeetingDetailView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.padding(.horizontal, 24).padding(.vertical, 16)
+            VStack(alignment: .leading, spacing: 4) {
+                header
+                Text(details).font(.callout).foregroundStyle(.quiet)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
             if !chunks.isEmpty {
                 PlayerBar(player: player).padding(.horizontal, 24).padding(.bottom, 12)
             }
@@ -87,14 +92,11 @@ struct MeetingDetailView: View {
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Title", text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.title2.bold())
-                    .onSubmit { model.renameMeeting(meeting.id, to: title) }
-                Text(details).font(.callout).foregroundStyle(.quiet)
-            }
+        HStack(alignment: .center, spacing: 12) {
+            TextField("Title", text: $title)
+                .textFieldStyle(.plain)
+                .font(.title2.bold())
+                .onSubmit { model.renameMeeting(meeting.id, to: title) }
             Spacer()
             Picker("View", selection: $tab) {
                 Text("Summary").tag(Tab.summary)

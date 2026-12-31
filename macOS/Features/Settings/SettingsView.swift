@@ -23,7 +23,7 @@ public struct SettingsView: View {
     }
 }
 
-private struct GeneralSettings: View {
+struct GeneralSettings: View {
     @AppStorage(SettingsKey.opensPanel) private var opensPanel = true
     @AppStorage("live_text_scale_preference") private var scale = TextScalePreference.regular
     @ObservedObject private var launch = LaunchAtLoginManager.shared
@@ -104,9 +104,9 @@ struct ProfileSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField("Your name", text: $name, prompt: Text(NSFullUserName()))
-                TextField("Role", text: $role, prompt: Text("For example, head of security"))
-                TextField("Company or organization", text: $organization, prompt: Text("Where you work"))
+                TextField("Your name", text: $name, prompt: .hint(NSFullUserName()))
+                TextField("Role", text: $role, prompt: .hint("For example, head of security"))
+                TextField("Company or organization", text: $organization, prompt: .hint("Where you work"))
             }
             Section {
                 long("What you do", $work, "What you are responsible for, and for whom")
@@ -120,7 +120,7 @@ struct ProfileSettings: View {
     }
 
     private func long(_ title: String, _ text: Binding<String>, _ example: String) -> some View {
-        TextField(title, text: text, prompt: Text(example), axis: .vertical).lineLimit(2...5)
+        TextField(title, text: text, prompt: .hint(example), axis: .vertical).lineLimit(2...5)
     }
 }
 
@@ -140,15 +140,15 @@ struct TranscriptionSettings: View {
                 switch provider {
                 case .appleSpeech: EmptyView()
                 case .elevenlabs:
-                    SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: Text("Paste your key"))
+                    SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: .hint("Paste your key"))
                     ConnectionCheck { try await ElevenLabsStreamingSTTAdapter(apiKey: elevenLabsKey).check() }
                         .disabled(elevenLabsKey.isEmpty)
                 case .whisper:
-                    SecureField("OpenAI API key", text: $openAIKey, prompt: Text("Paste your key"))
+                    SecureField("OpenAI API key", text: $openAIKey, prompt: .hint("Paste your key"))
                     if openAIKey.hasPrefix("gsk_") {
                         Text("This is a Groq key. Choose Groq Whisper above and paste it there.").foregroundStyle(.caution)
                     }
-                case .groq: SecureField("Groq API key", text: $groqKey, prompt: Text("Paste your key"))
+                case .groq: SecureField("Groq API key", text: $groqKey, prompt: .hint("Paste your key"))
                 }
             } footer: {
                 Text(about).footnote()
@@ -196,7 +196,7 @@ struct AssistantSettings: View {
                 case .anthropic: KeyField(title: "Anthropic API key", account: .anthropic)
                 case .openai: KeyField(title: "OpenAI API key", account: .openAI)
                 case .custom:
-                    TextField("Address", text: $endpoint, prompt: Text(LLMClient.defaultCustomEndpoint))
+                    TextField("Address", text: $endpoint, prompt: .hint(LLMClient.defaultCustomEndpoint))
                     KeyField(title: "Key, if it needs one", account: .customLLM)
                 }
             } footer: {
@@ -228,7 +228,7 @@ struct AssistantSettings: View {
                 Text("With \u{201C}Only when I ask\u{201D}, questions don't start a suggestion either. Press Help me answer or the shortcut.").footnote()
             }
             Section {
-                TextField("Monthly limit in dollars", value: $limit, format: .number.precision(.fractionLength(0...2)), prompt: Text("0 for no limit"))
+                TextField("Monthly limit in dollars", value: $limit, format: .number.precision(.fractionLength(0...2)), prompt: .hint("0 for no limit"))
                 LabeledContent("Spent this month", value: "about \(MeetingFormat.cost(spent))")
             } footer: {
                 Text("At the limit, automatic suggestions, translation and automatic summaries stop until next month. Recording, transcription and what you ask for go on, so a month can cost a little more. The amount is an estimate, counted from this version on, and leaves out models whose price Sidebrief doesn't know.").footnote()
@@ -254,7 +254,7 @@ private struct KeyField: View {
         _key = Credential(account)
     }
 
-    var body: some View { SecureField(title, text: $key, prompt: Text("Paste it here")) }
+    var body: some View { SecureField(title, text: $key, prompt: .hint("Paste it here")) }
 }
 
 private struct ModelPicker: View {
@@ -276,7 +276,7 @@ private struct ModelPicker: View {
     var body: some View {
         if choices.isEmpty || isTyping || (!model.isEmpty && !choices.contains { $0.id == model }) {
             HStack {
-                TextField(title, text: $model, prompt: Text("Model ID"))
+                TextField(title, text: $model, prompt: .hint("Model ID"))
                 if !choices.isEmpty {
                     Button("Choose from list") {
                         model = ""
@@ -352,7 +352,7 @@ struct AudioSettings: View {
         Form {
             Section("Permissions") { PermissionRows(checks: checks) }
             Section {
-                Picker("Microphone", selection: $microphone) {
+                Picker("Microphone to use", selection: $microphone) {
                     Text("The one in System Settings").tag("")
                     Divider()
                     ForEach(microphones) { Text($0.name).tag($0.id) }
@@ -440,7 +440,7 @@ struct PermissionRows: View {
     }
 }
 
-private struct ServerSettings: View {
+struct ServerSettings: View {
     @AppStorage(SettingsKey.backendAddress) private var address = ""
     @ObservedObject private var license = LicenseManager.shared
     @ObservedObject private var sync = SyncEngine.shared
@@ -463,7 +463,7 @@ private struct ServerSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField("Address", text: $address, prompt: Text("https://"))
+                TextField("Address", text: $address, prompt: .hint("https://"))
                 if !address.isEmpty, AppSettings.backendURL() == nil {
                     Text("Use https, or http for a server on this Mac.").foregroundStyle(.caution)
                 }

@@ -68,8 +68,8 @@ struct SummaryEditor: View {
                     ForEach($summary.actionItems) { $action in
                         HStack {
                             TextField("Action", text: $action.task, axis: .vertical).labelsHidden()
-                            TextField("Who", text: optional($action.assignee), prompt: Text("Who")).labelsHidden().frame(width: 100)
-                            TextField("When", text: optional($action.dueDate), prompt: Text("When")).labelsHidden().frame(width: 100)
+                            TextField("Who", text: optional($action.assignee), prompt: .hint("Who")).labelsHidden().frame(width: 100)
+                            TextField("When", text: optional($action.dueDate), prompt: .hint("When")).labelsHidden().frame(width: 100)
                             remove(action.task) { summary.actionItems.removeAll { $0.id == action.id } }
                         }
                     }
@@ -138,7 +138,7 @@ struct AskMeetingsView: View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Ask your meetings in \(space.name)").font(.headline)
             HStack {
-                TextField("Question", text: $question, prompt: Text("For example, what did we decide about pricing"))
+                TextField("Question", text: $question, prompt: .hint("For example, what did we decide about pricing"))
                     .textFieldStyle(.roundedBorder)
                     .onSubmit(ask)
                 Button("Ask", action: ask).disabled(isWorking || question.trimmingCharacters(in: .whitespaces).isEmpty)

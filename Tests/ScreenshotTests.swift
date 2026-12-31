@@ -77,11 +77,18 @@ struct ScreenshotTests {
         }
         try await draw("6-memory", 860, 640) { MemoryView() }
         try await draw("7-people", 860, 500) { PeopleView() }
+        let past = try #require(store.getMeeting(id: "past"))
+        try await draw("5c-correct-line", 480, 260) {
+            CorrectLineView(segment: store.getTranscriptSegments(meetingId: past.id)[1], speakers: ["Lena", "Priya", "You"]) { _, _ in }
+        }
+        try await draw("5d-edit-summary", 640, 620) { SummaryEditor(summary: store.getSummary(meetingId: past.id)!) { _ in } }
+        try await draw("5e-ask-meetings", 560, 420) { AskMeetingsView(space: model.activeSpace) }
+        try await draw("8a-settings-general", 620, 760) { GeneralSettings() }
         try await draw("8-settings-transcription", 620, 520) { TranscriptionSettings() }
-        try await draw("9-settings-assistant", 620, 520) { AssistantSettings() }
+        try await draw("9-settings-assistant", 620, 900) { AssistantSettings() }
         try await draw("9b-settings-profile", 620, 520) { ProfileSettings() }
-        try await draw("10-settings-audio", 620, 520) { AudioSettings() }
-        try await draw("11-settings-spaces", 620, 520) { SpaceSettings() }
+        try await draw("10-settings-audio", 620, 760) { AudioSettings() }
+        try await draw("11-settings-spaces", 620, 900) { SpaceSettings() }
         try await draw("12-first-run", 600, 580) { OnboardingView {} }
         model.section = .live
         live.clear()

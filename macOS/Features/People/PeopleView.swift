@@ -77,9 +77,9 @@ private struct PersonEditor: View {
     var body: some View {
         Form {
             TextField("Name", text: $person.name)
-            TextField("Role", text: text(\.roleOrTitle), prompt: Text("Optional"))
-            TextField("Organization", text: text(\.organization), prompt: Text("Optional"))
-            TextField("Notes", text: text(\.notesOrContext), prompt: Text("What helps when you talk to them"), axis: .vertical)
+            TextField("Role", text: text(\.roleOrTitle), prompt: .hint("Optional"))
+            TextField("Organization", text: text(\.organization), prompt: .hint("Optional"))
+            TextField("Notes", text: text(\.notesOrContext), prompt: .hint("What helps when you talk to them"), axis: .vertical)
                 .lineLimit(2...6)
             HStack {
                 Button("Delete", role: .destructive) {

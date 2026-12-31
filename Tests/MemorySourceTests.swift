@@ -6,7 +6,8 @@ import Foundation
 struct MemorySourceTests {
     private let file = URL(fileURLWithPath: "/tmp/example/MEMORY.md")
 
-    private func withFolder(_ body: (URL) async throws -> Void) async throws {
+    @MainActor
+    private func withFolder(_ body: @MainActor (URL) async throws -> Void) async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("memory-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }

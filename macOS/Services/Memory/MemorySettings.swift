@@ -67,7 +67,8 @@ public final class MemorySettings: ObservableObject {
 
     /// Asks the usual address of a Honcho server on this Mac whether one is there.
     func lookForHoncho() async {
-        guard !connections.contains(where: { $0.kind == .honcho }) else { return }
+        // Tests and pictures must not talk to a server that runs on this Mac.
+        guard AppDataLocation.isLive, !connections.contains(where: { $0.kind == .honcho }) else { return }
         let address = "http://127.0.0.1:8000"
         let workspaces = await HonchoClient.workspaces(at: address, token: honchoToken())
         foundHoncho = workspaces.map {

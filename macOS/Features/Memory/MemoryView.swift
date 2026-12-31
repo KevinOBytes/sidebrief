@@ -66,7 +66,7 @@ struct MemoryView: View {
     private var trial: some View {
         RowGroup("Try a search") {
             HStack {
-                TextField("Words from a meeting", text: $query, prompt: Text("For example, when does the release ship")).textFieldStyle(.plain)
+                TextField("Words from a meeting", text: $query, prompt: .hint("For example, when does the release ship")).textFieldStyle(.plain)
                     .onSubmit(search)
                 Button("Search", action: search).disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -169,15 +169,15 @@ private struct ConnectionEditor: View {
                     if connection.kind == .honcho {
                         TextField("Address", text: $connection.location)
                         TextField("Workspace", text: $connection.honchoWorkspace)
-                        TextField("Your peer name", text: $connection.honchoPeer, prompt: Text("Optional"))
-                        SecureField("Access token", text: $honchoToken, prompt: Text("Only if your server needs one"))
+                        TextField("Your peer name", text: $connection.honchoPeer, prompt: .hint("Optional"))
+                        SecureField("Access token", text: $honchoToken, prompt: .hint("Only if your server needs one"))
                     } else if connection.kind == .gitHub {
-                        TextField("Repositories", text: $connection.location, prompt: Text("owner/name, owner/name"), axis: .vertical).lineLimit(1...4)
-                        SecureField("GitHub token", text: $gitHubToken, prompt: Text("Paste it here"))
+                        TextField("Repositories", text: $connection.location, prompt: .hint("owner/name, owner/name"), axis: .vertical).lineLimit(1...4)
+                        SecureField("GitHub token", text: $gitHubToken, prompt: .hint("Paste it here"))
                         Link("Make a token on GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
                     } else if connection.kind == .slack {
-                        TextField("Channels", text: $connection.location, prompt: Text("general, project-x"), axis: .vertical).lineLimit(1...4)
-                        SecureField("Slack token", text: $slackToken, prompt: Text("Paste it here"))
+                        TextField("Channels", text: $connection.location, prompt: .hint("general, project-x"), axis: .vertical).lineLimit(1...4)
+                        SecureField("Slack token", text: $slackToken, prompt: .hint("Paste it here"))
                         Link("Make an app on Slack", destination: URL(string: "https://api.slack.com/apps")!)
                     } else {
                         LabeledContent(connection.kind == .chatGPTExport ? "File" : "File or folder") {
@@ -265,7 +265,7 @@ private struct FactEditor: View {
 
     var body: some View {
         Form {
-            TextField("Topic", text: $fact.key, prompt: Text("Launch date"))
+            TextField("Topic", text: $fact.key, prompt: .hint("Launch date"))
             TextField("What to remember", text: $fact.value, axis: .vertical).lineLimit(3...8)
             Toggle("Use in every suggestion", isOn: $fact.isPinned)
             HStack {
