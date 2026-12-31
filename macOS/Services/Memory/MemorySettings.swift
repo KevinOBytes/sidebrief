@@ -17,6 +17,7 @@ public final class MemorySettings: ObservableObject {
     private let defaults: UserDefaults
     private let library = MemoryLibrary()
     private let honchoToken: @MainActor () -> String
+    private let workTokens: @MainActor () -> (gitHub: String, slack: String)
     private let detect: () -> [MemoryConnection]
     private var loading: Task<Void, Never>?
 
@@ -25,12 +26,16 @@ public final class MemorySettings: ObservableObject {
     init(
         defaults: UserDefaults,
         honchoToken: @escaping @MainActor () -> String = { CredentialStore.shared.value(for: .honcho) },
+        workTokens: @escaping @MainActor () -> (gitHub: String, slack: String) = {
+            (CredentialStore.shared.value(for: .gitHub), CredentialStore.shared.value(for: .slack))
+        },
         detect: @escaping () -> [MemoryConnection] = {
             MemoryConnection.detected(home: FileManager.default.homeDirectoryForCurrentUser)
         }
     ) {
         self.defaults = defaults
         self.honchoToken = honchoToken
+        self.workTokens = workTokens
         self.detect = detect
         connections = defaults.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode([MemoryConnection].self, from: $0) } ?? []
@@ -76,9 +81,10 @@ public final class MemorySettings: ObservableObject {
         loading?.cancel()
         isLoading = true
         let connections = connections
-        let token = honchoToken()
+        let work = workTokens()
+        let tokens = MemoryTokens(honcho: honchoToken(), gitHub: work.gitHub, slack: work.slack)
         let task = Task {
-            let statuses = await library.refresh(connections, honchoToken: token)
+            let statuses = await library.refresh(connections, tokens: tokens)
             guard !Task.isCancelled else { return }
             self.statuses = statuses
             self.isLoading = false

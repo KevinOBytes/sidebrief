@@ -26,7 +26,7 @@ public enum CredentialAccount: String, CaseIterable, Sendable {
         case .customLLM: return "CUSTOM_LLM_API_KEY"
         case .gitHub: return "GITHUB_TOKEN"
         case .googleDrive: return "GDRIVE_API_KEY"
-        case .slack: return "SLACK_BOT_TOKEN"
+        case .slack: return "SLACK_TOKEN"
         case .honcho: return "HONCHO_API_KEY"
         case .server: return "SIDEBRIEF_API_TOKEN"
         }

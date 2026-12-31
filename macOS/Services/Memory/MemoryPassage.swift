@@ -12,9 +12,13 @@ public enum MemorySourceKind: String, Codable, Sendable {
     case claudeSessions
     case chatGPTExport
     case honcho
+    /// Issues, pull requests and Markdown documents of chosen repositories.
+    case gitHub
+    /// The latest messages of chosen channels.
+    case slack
 
     /// The kinds a user can connect.
-    public static let connectable: [MemorySourceKind] = [.notes, .agentFiles, .claudeSessions, .chatGPTExport, .honcho]
+    public static let connectable: [MemorySourceKind] = [.notes, .agentFiles, .claudeSessions, .chatGPTExport, .honcho, .gitHub, .slack]
 
     public var displayName: String {
         switch self {
@@ -25,6 +29,8 @@ public enum MemorySourceKind: String, Codable, Sendable {
         case .claudeSessions: "Claude sessions"
         case .chatGPTExport: "ChatGPT export"
         case .honcho: "Honcho"
+        case .gitHub: "GitHub"
+        case .slack: "Slack"
         }
     }
 }
@@ -62,6 +68,8 @@ public enum MemorySourceError: LocalizedError, Equatable {
     case invalidAddress(String)
     case notAuthorized
     case service(status: Int)
+    /// A work service said no, in words for the user.
+    case refused(String)
 
     public var errorDescription: String? {
         switch self {
@@ -71,8 +79,15 @@ public enum MemorySourceError: LocalizedError, Equatable {
             "\(address) can't be used. Use https, or http for a service on this Mac."
         case .notAuthorized: "Honcho refused the access token. Check it in Settings."
         case .service(let status): "Honcho answered with error \(status)."
+        case .refused(let reason): reason
         }
     }
+}
+
+/// Work content that is copied into memory from a service and then searched on this Mac, so what is said in a meeting
+/// never goes to that service. Nothing is written to the disk, and nothing is changed at the service.
+protocol RemoteMemorySource: Sendable {
+    func passages() async throws -> [MemoryPassage]
 }
 
 enum PassageText {

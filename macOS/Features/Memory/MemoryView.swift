@@ -43,7 +43,7 @@ struct MemoryView: View {
                 }
             }
             if memory.connections.isEmpty, found.isEmpty {
-                Text("No sources yet. Add notes, Claude sessions, a ChatGPT export or a Honcho server.").foregroundStyle(.quiet)
+                Text("No sources yet. Add notes, AI sessions, a Honcho server, GitHub or Slack.").foregroundStyle(.quiet)
             }
         } accessory: {
             if memory.isLoading {
@@ -158,6 +158,8 @@ private struct ConnectionEditor: View {
     @Environment(\.dismiss) private var dismiss
     @State var connection: MemoryConnection
     @Credential(.honcho) private var honchoToken
+    @Credential(.gitHub) private var gitHubToken
+    @Credential(.slack) private var slackToken
 
     var body: some View {
         VStack(spacing: 0) {
@@ -169,6 +171,14 @@ private struct ConnectionEditor: View {
                         TextField("Workspace", text: $connection.honchoWorkspace)
                         TextField("Your peer name", text: $connection.honchoPeer, prompt: Text("Optional"))
                         SecureField("Access token", text: $honchoToken, prompt: Text("Only if your server needs one"))
+                    } else if connection.kind == .gitHub {
+                        TextField("Repositories", text: $connection.location, prompt: Text("owner/name, owner/name"), axis: .vertical).lineLimit(1...4)
+                        SecureField("GitHub token", text: $gitHubToken, prompt: Text("Paste it here"))
+                        Link("Make a token on GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
+                    } else if connection.kind == .slack {
+                        TextField("Channels", text: $connection.location, prompt: Text("general, project-x"), axis: .vertical).lineLimit(1...4)
+                        SecureField("Slack token", text: $slackToken, prompt: Text("Paste it here"))
+                        Link("Make an app on Slack", destination: URL(string: "https://api.slack.com/apps")!)
                     } else {
                         LabeledContent(connection.kind == .chatGPTExport ? "File" : "File or folder") {
                             HStack {
@@ -217,7 +227,7 @@ private struct ConnectionEditor: View {
             }
             .padding(16)
         }
-        .frame(width: 480, height: 440)
+        .frame(width: 480, height: 480)
     }
 
     private var isComplete: Bool {
@@ -232,6 +242,8 @@ private struct ConnectionEditor: View {
         case .agentFiles: "Choose the folder that holds your projects. Only AGENTS.md, CLAUDE.md, GEMINI.md, MEMORY.md, SOUL.md, SOULS.md and USER.md are read in it."
         case .claudeSessions: "Choose the folder where Claude Code keeps its sessions, usually ~/.claude/projects."
         case .chatGPTExport: "In ChatGPT, open Settings, Data controls, Export data. Unpack the file you get by email and choose conversations.json."
+        case .gitHub: "Use a fine-grained token for these repositories alone, with read access to Contents, Issues and Pull requests. Sidebrief copies the latest 100 issues and pull requests and up to 40 Markdown documents of each into memory, and only reads."
+        case .slack: "Make a Slack app for your workspace, give its user token channels:read, channels:history and users:read, and install it. Private channels also need groups:read and groups:history. Sidebrief copies the latest 200 messages of each channel into memory, and only reads. Your company may have rules about this."
         case .honcho: "Searches run against your own Honcho server while you talk. The search words come from the meeting."
         }
     }
