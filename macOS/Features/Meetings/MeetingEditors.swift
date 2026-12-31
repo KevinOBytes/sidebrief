@@ -22,7 +22,7 @@ struct CorrectLineView: View {
             Picker("Said by", selection: $speaker) { ForEach(speakers, id: \.self) { Text($0).tag($0) } }
             TextField("Words", text: $text, axis: .vertical).lineLimit(3...10)
             Text("Only this line changes. Write the summary again if it should follow the correction.")
-                .font(.callout).foregroundStyle(.quiet)
+                .font(.callout).footnote()
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)

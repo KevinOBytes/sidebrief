@@ -209,6 +209,7 @@ struct ConnectionEditor: View {
                 }
             }
             .formStyle(.grouped)
+            .multilineTextAlignment(.trailing)
             HStack {
                 if memory.connections.contains(where: { $0.id == connection.id }) {
                     Button("Disconnect", role: .destructive) {

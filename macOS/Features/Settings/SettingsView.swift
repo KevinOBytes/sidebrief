@@ -73,6 +73,7 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
         .onAppear { launch.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in launch.refresh() }
         .sheet(isPresented: $updates.isPresentingUpdateSheet) { SoftwareUpdateSheet() }
@@ -117,6 +118,7 @@ struct ProfileSettings: View {
             }
         }
         .formStyle(.grouped)
+        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 
     private func long(_ title: String, _ text: Binding<String>, _ example: String) -> some View {
@@ -164,6 +166,7 @@ struct TranscriptionSettings: View {
             }
         }
         .formStyle(.grouped)
+        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 
     private var about: String {
@@ -242,6 +245,7 @@ struct AssistantSettings: View {
             }
         }
         .formStyle(.grouped)
+        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 }
 
@@ -379,6 +383,7 @@ struct AudioSettings: View {
             }
         }
         .formStyle(.grouped)
+        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
         .onAppear {
             checks.refresh()
             microphones = AudioInput.all()
@@ -489,5 +494,6 @@ struct ServerSettings: View {
             }
         }
         .formStyle(.grouped)
+        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 }
