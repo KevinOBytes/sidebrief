@@ -25,6 +25,11 @@ or meeting content belong here.
   the system prompt. The user's profile and the space's instructions do.
 - **Echoes are found by words and time** (`EchoFilter`), and only left out of the transcript. The recording keeps them.
 - **Memory is opt-in per space.** Found sources are offered, never connected automatically.
+- **Work sources are copied, not queried.** GitHub and Slack are read into memory every ten minutes at most and searched on the
+  Mac. What is said in a meeting never becomes a search at a work service. A refused token removes the copy.
+- **The hidden 365 days were never a choice.** Earlier versions saved them for each space without showing them, so the first
+  start sets them to 0, which keeps recordings.
+- **The spending limit never stops recording or transcription.** It stops only what the app asks for by itself.
 - **Sync is one-way and keeps ids only.** The outbox never holds content. An entry leaves it only after the server
   confirmed it, and a newer change gets a new entry, so a slow answer can't clear it. Audio is never sent.
 - **Paused time doesn't count** (`RecordingClock`), so the transcript, the timer and playback agree.
@@ -51,6 +56,6 @@ or meeting content belong here.
 
 ## Next
 
-- Email, Drive, Slack and GitHub as memory sources.
+- Email and Drive as memory sources.
 - Encryption of the local database.
 - Notarization.

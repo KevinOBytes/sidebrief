@@ -289,10 +289,12 @@ public actor MemoryLibrary {
     private func remoteSource(for connection: MemoryConnection, tokens: MemoryTokens) -> (any RemoteMemorySource, String)? {
         switch connection.kind {
         case .gitHub:
-            (GitHubMemorySource(repositories: GitHubMemorySource.names(in: connection.location), token: tokens.gitHub, session: session), tokens.gitHub)
+            let source = GitHubMemorySource(repositories: GitHubMemorySource.names(in: connection.location), token: tokens.gitHub, session: session)
+            return (source, tokens.gitHub)
         case .slack:
-            (SlackMemorySource(channels: SlackMemorySource.names(in: connection.location), token: tokens.slack, session: session), tokens.slack)
-        default: nil
+            let source = SlackMemorySource(channels: SlackMemorySource.names(in: connection.location), token: tokens.slack, session: session)
+            return (source, tokens.slack)
+        default: return nil
         }
     }
 

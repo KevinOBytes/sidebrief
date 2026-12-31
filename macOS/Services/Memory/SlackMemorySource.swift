@@ -127,12 +127,13 @@ struct SlackMemorySource: RemoteMemorySource {
         }
         guard let answer = try? JSONDecoder().decode(Answer.self, from: data) else { throw MemorySourceError.unreadable("Slack's answer") }
         guard answer.ok else {
-            throw MemorySourceError.refused(switch answer.error {
+            let reason = switch answer.error {
             case "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive": "Slack refused the token."
             case "missing_scope": "The Slack token lacks a permission. It needs channels:read, channels:history and users:read, and groups:read and groups:history for private channels."
             case "not_in_channel": "Add the Slack app to the channel first."
             case let error: "Slack answered with \(error ?? "an error")."
-            })
+            }
+            throw MemorySourceError.refused(reason)
         }
         return answer
     }
