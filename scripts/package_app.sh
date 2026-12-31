@@ -32,6 +32,8 @@ mkdir -p "$RESOURCES_DIR"
 # 3. Copy Binary & Resources
 cp "$EXECUTABLE" "$MACOS_DIR/SidebriefApp"
 chmod +x "$MACOS_DIR/SidebriefApp"
+# Debug symbols name the folders of the Mac that built the app.
+strip -S -x "$MACOS_DIR/SidebriefApp"
 
 if [ -f "$ROOT_DIR/macOS/Resources/AppIcon.icns" ]; then
     echo "--> Installing AppIcon.icns..."
@@ -97,7 +99,14 @@ cat << 'EOF' > "$CONTENTS/Info.plist"
 EOF
 
 # 5. Codesign with Persistent Code Signing Identity and Entitlements
-if command -v codesign &> /dev/null; then
+if [ -n "${SIDEBRIEF_RELEASE_IDENTITY:-}" ]; then
+    # A build for other people. Apple only notarizes a hardened runtime with a secure timestamp.
+    echo "--> Signing for release with: '$SIDEBRIEF_RELEASE_IDENTITY'..."
+    xattr -cr "$APP_BUNDLE"
+    codesign --force --options runtime --timestamp --sign "$SIDEBRIEF_RELEASE_IDENTITY" \
+        --entitlements "$ROOT_DIR/Sidebrief.entitlements" "$APP_BUNDLE"
+    codesign --verify --strict --verbose=2 "$APP_BUNDLE"
+elif command -v codesign &> /dev/null; then
     SIGN_IDENTITY="Sidebrief Development"
 
     # Check if a valid codesigning identity exists

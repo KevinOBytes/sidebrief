@@ -6,12 +6,49 @@ DIST_DIR="$ROOT_DIR/dist"
 APP_BUNDLE="$DIST_DIR/Sidebrief.app"
 DMG_PATH="$DIST_DIR/Sidebrief.dmg"
 STAGING_DIR="$DIST_DIR/dmg_staging"
+NOTARY_PROFILE="${SIDEBRIEF_NOTARY_PROFILE:-sidebrief-notary}"
+
+RELEASE=false
+case "${1:-}" in
+    "") ;;
+    --release) RELEASE=true ;;
+    *) echo "Usage: $0 [--release]"; exit 2 ;;
+esac
+
+# Sends a file to Apple and waits. Stapling fails if Apple didn't accept the file.
+notarize() {
+    xcrun notarytool submit "$1" --keychain-profile "$NOTARY_PROFILE" --wait
+}
+
+if $RELEASE; then
+    # Check both before the build: it takes minutes.
+    SIDEBRIEF_RELEASE_IDENTITY="$(security find-identity -v -p codesigning \
+        | sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | head -n 1)"
+    if [ -z "$SIDEBRIEF_RELEASE_IDENTITY" ]; then
+        echo "Error: no Developer ID Application certificate in the Keychain. See README, Publish a release."
+        exit 1
+    fi
+    export SIDEBRIEF_RELEASE_IDENTITY
+    if ! xcrun notarytool history --keychain-profile "$NOTARY_PROFILE" > /dev/null; then
+        echo "Error: notarytool can't sign in with the profile '$NOTARY_PROFILE'. See README, Publish a release."
+        exit 1
+    fi
+fi
 
 echo "=== Building Sidebrief DMG Installer ==="
 
 # 1. Package fresh app bundle
 echo "--> Running package_app.sh..."
 "$ROOT_DIR/scripts/package_app.sh"
+
+if $RELEASE; then
+    echo "--> Notarizing the app..."
+    APP_ZIP="$DIST_DIR/Sidebrief.zip"
+    ditto -c -k --keepParent "$APP_BUNDLE" "$APP_ZIP"
+    notarize "$APP_ZIP"
+    rm -f "$APP_ZIP"
+    xcrun stapler staple "$APP_BUNDLE"
+fi
 
 # 2. Prepare staging directory
 echo "--> Preparing DMG staging directory..."
@@ -81,6 +118,15 @@ hdiutil convert "$TEMP_DMG" \
 
 rm -f "$TEMP_DMG"
 rm -rf "$STAGING_DIR"
+
+if $RELEASE; then
+    echo "--> Signing and notarizing the DMG..."
+    codesign --force --timestamp --sign "$SIDEBRIEF_RELEASE_IDENTITY" "$DMG_PATH"
+    notarize "$DMG_PATH"
+    xcrun stapler staple "$DMG_PATH"
+    spctl --assess --type execute --verbose=2 "$APP_BUNDLE"
+    spctl --assess --type open --context context:primary-signature --verbose=2 "$DMG_PATH"
+fi
 
 # 5. Distribute to backend and website download folders
 echo "--> Copying DMG to public download directories..."

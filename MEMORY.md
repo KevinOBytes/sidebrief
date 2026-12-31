@@ -61,4 +61,3 @@ or meeting content belong here.
 
 - Email and Drive as memory sources.
 - Encryption of the local database.
-- Notarization.

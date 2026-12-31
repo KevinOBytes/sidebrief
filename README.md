@@ -4,7 +4,15 @@ Sidebrief is a native macOS app that helps you during a meeting. It records your
 writes down what is said, and suggests what you could say next. Afterwards it keeps the recording, the transcript and a
 summary.
 
-It needs macOS 15 or later.
+It needs macOS 15 or later on a Mac with Apple silicon.
+
+## Install it
+
+1. Download `Sidebrief.dmg` from the [latest release](https://github.com/KevinOBytes/sidebrief/releases/latest), open it
+   and drag Sidebrief to Applications.
+2. Open Sidebrief. The first time, macOS asks whether to open an app from the internet. Choose Open.
+
+You can also [build it yourself](#build-and-test).
 
 ## What it does
 
@@ -30,7 +38,7 @@ with only one of the two sources working.
 
 ## Set it up
 
-1. Build the app (below) and open it. It asks for the microphone, for the Mac's sound (macOS calls this screen recording)
+1. Open the app. It asks for the microphone, for the Mac's sound (macOS calls this screen recording)
    and for speech recognition. Reopen Sidebrief after you allow the Mac's sound.
 2. Choose a transcription service. Apple's needs no key, listens for one language at a time and can't tell the other
    people apart. ElevenLabs can, and is better when people switch languages.
@@ -55,9 +63,10 @@ sources and allowed services. A meeting never searches the memory of another spa
 
 ## What leaves your Mac
 
-- Audio goes to ElevenLabs, OpenAI or Groq when you choose one of them.
+- Audio goes to ElevenLabs, OpenAI or Groq when you choose one of them. Apple's recognition runs on your Mac when macOS supports
+  that for your language. Otherwise the audio goes to Apple.
 - The recent transcript, notes on the earlier part, the agenda, what you wrote in About you, and short memory passages that
-  match go to the AI service you choose. Likely passwords and
+  match go to the AI service you choose. Passages can come from earlier meetings in the same space. Likely passwords and
   keys are removed first. That removal catches common formats, not every secret.
 - Search words from the meeting go to your Honcho server when it is connected.
 - GitHub and Slack are only read. Sidebrief copies the repositories and channels you name into memory and searches them on
@@ -105,6 +114,20 @@ Use the packaged app to record. macOS gives permissions to an app, not to a prog
 
 The optional server in `backend/` is TypeScript with PostgreSQL. See [STACK.md](STACK.md).
 
+## Publish a release
+
+`./scripts/build_dmg.sh --release` signs the app and the installer, has Apple notarize both, and attaches the approval. It
+stops if a step fails. You need a paid Apple Developer account, and you set up the Mac once:
+
+1. In Xcode, open Settings, Accounts, and sign in. Under Manage Certificates, add a Developer ID Application certificate.
+   Only the Account Holder can do this.
+2. Create an app-specific password at [account.apple.com](https://account.apple.com), then save it in the Keychain. The
+   command asks for the password:
+
+```bash
+xcrun notarytool store-credentials "sidebrief-notary" --apple-id "YOUR_APPLE_ID" --team-id "YOUR_TEAM_ID"
+```
+
 ## Where things are
 
 | Path | Contents |
@@ -119,6 +142,11 @@ The optional server in `backend/` is TypeScript with PostgreSQL. See [STACK.md](
 | `macOS/Stores` | The local database |
 | `docs/REQUIREMENTS.md` | What the product should become |
 
+## Report a problem
+
+Open an [issue](https://github.com/KevinOBytes/sidebrief/issues). For a security problem, follow [SECURITY.md](SECURITY.md)
+instead. Never attach a recording, a transcript or a key.
+
 ## Not there yet
 
 - After a lost connection ElevenLabs can't say who is who, so a person can get a new number. Give both the same name, or let Sidebrief
@@ -126,4 +154,7 @@ The optional server in `backend/` is TypeScript with PostgreSQL. See [STACK.md](
 - On loudspeakers, repeated lines are left out by comparing words and time. Short ones can slip through. Headphones avoid it.
 - Email and Google Drive are not used in meetings.
 - Transcripts and summaries in the local database are not encrypted by Sidebrief. Use FileVault.
-- The app is not notarized by Apple.
+
+## License
+
+Sidebrief is open source under the [MIT License](LICENSE).
