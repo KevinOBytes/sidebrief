@@ -340,6 +340,24 @@ private struct LiveTranscript: View {
     @State private var speaker: SpeakerToName?
 
     var body: some View {
+        VStack(spacing: 0) {
+            ForEach(live.voiceSuggestions.sorted { $0.key < $1.key }, id: \.key) { label, name in
+                HStack {
+                    Label("\(label) sounds like \(name).", systemImage: "person.wave.2")
+                    Spacer()
+                    Button("Use the name") { if let meeting = live.meeting { model.nameSpeaker(label, to: name, in: meeting) } }
+                    Button("No") { live.dismissVoiceSuggestion(for: label) }
+                }
+                .controlSize(.small)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                Divider()
+            }
+            transcript
+        }
+    }
+
+    private var transcript: some View {
         TranscriptList(
             segments: live.segments,
             size: scale.transcriptBodySize,

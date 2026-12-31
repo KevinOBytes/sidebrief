@@ -13,6 +13,10 @@ public struct MeetingSetup {
     public var transcriptionProblem: String?
     public var vocabulary: [CustomVocabularyItem]
     public var speakerProfiles: [SpeakerProfile]
+    /// Names the person who sounds like the speaker of some lines, or nil. Nil itself when no voice may be recognized.
+    public var matchVoice: (@Sendable ([TranscriptSegment]) async -> String?)?
+    /// Whether there is anything to find for this space.
+    public var hasMemory = true
     /// What this month had cost before the meeting.
     public var spentThisMonth: Double
     public var findMemory: @Sendable (String) async -> [MemoryPassage]
@@ -51,7 +55,8 @@ public struct MeetingSetup {
         settings: AppSettings = AppSettings(),
         credentials: CredentialStore = .shared,
         store: LocalDatabaseStore = .shared,
-        memory: MemorySettings = .shared
+        memory: MemorySettings = .shared,
+        voices: VoiceLibrary? = nil
     ) -> MeetingSetup {
         let vocabulary = store.getVocabulary(spaceId: space.id)
         let profiles = store.getSpeakerProfiles(spaceId: space.id)
@@ -59,7 +64,8 @@ public struct MeetingSetup {
             settings: settings, space: space, credentials: credentials,
             vocabulary: vocabulary.map(\.phrase), names: profiles.map(\.name)
         )
-        return MeetingSetup(
+        let facts = store.getMemoryFacts(for: space.id)
+        var setup = MeetingSetup(
             space: space,
             title: title,
             agenda: agenda,
@@ -70,10 +76,14 @@ public struct MeetingSetup {
             vocabulary: vocabulary,
             speakerProfiles: profiles,
             spentThisMonth: store.spending(),
-            findMemory: memory.finder(for: space.id, facts: store.getMemoryFacts(for: space.id)) {
+            findMemory: memory.finder(for: space.id, facts: facts) {
                 PastMeetings.passages(in: store, spaceId: space.id)
             }
         )
+        setup.hasMemory = !facts.isEmpty || memory.connections.contains { $0.spaceIds.contains(space.id) }
+            || !store.getMeetings(spaceId: space.id).isEmpty
+        setup.matchVoice = voices?.matcher(for: profiles)
+        return setup
     }
 
     public static func assistant(

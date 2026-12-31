@@ -79,7 +79,9 @@ struct ScreenshotTests {
         for kind in [MemorySourceKind.gitHub, .slack, .notes] {
             try await draw("6b-connect-\(kind.rawValue)", 480, 560) { ConnectionEditor(connection: .new(kind, spaceId: model.activeSpace.id)) }
         }
-        try await draw("7-people", 860, 500) { PeopleView() }
+        try await draw("7-people", 860, 500) { PeopleView(voices: model.voices) }
+        let priya = try #require(store.getSpeakerProfiles(spaceId: model.activeSpace.id).first { $0.name == "Priya" })
+        try await draw("7b-person", 440, 460) { PersonEditor(voices: model.voices, person: priya) }
         let past = try #require(store.getMeeting(id: "past"))
         try await draw("5c-correct-line", 480, 260) {
             CorrectLineView(segment: store.getTranscriptSegments(meetingId: past.id)[1], speakers: ["Lena", "Priya", "You"]) { _, _ in }

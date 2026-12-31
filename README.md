@@ -12,11 +12,11 @@ It needs macOS 15 or later.
 | --- | --- |
 | **Record** | Two separate tracks: you, and the other people in the call. Saved every two seconds, always encrypted, with the key in your Keychain. |
 | **Transcribe** | Live, with Apple's speech recognition (free, no key), ElevenLabs Scribe, OpenAI Whisper or Groq Whisper. |
-| **Name speakers** | With ElevenLabs, the other people get their own labels as they talk. Click a label to name it. Apple and Whisper show everyone else as "Others". |
+| **Name speakers** | With ElevenLabs, the other people get their own labels as they talk. Click a label to name it. Apple and Whisper show everyone else as "Others". For people you choose, Sidebrief can suggest the name in later meetings. |
 | **Suggest** | A response when someone asks a question, about every ten seconds while people talk, or when you press Control-Option-Space in any app. You can change the shortcut, pause suggestions, or have them only when you ask. The floating panel opens with the recording and shows one short response; the rest is under More. |
 | **Answer** | Ask your own questions about a meeting, during it or any time later, or about all meetings in a space. Suggestions, questions and answers are kept with the meeting. |
 | **Know you** | Your role, work and current focus shape what is suggested. Settings, About you. Optional. |
-| **Translate** | Shows each finished sentence in your language under the original, and what a suggested response means. |
+| **Translate** | Shows each sentence in your language under the original, also while it is being said, and what a suggested response means. |
 | **Remember** | Searches earlier meetings in the same space, Markdown notes, the AGENTS.md, CLAUDE.md and SOUL.md files of your projects, Hermes memory, Claude Code sessions and notes, a ChatGPT export, a Honcho server, GitHub repositories and Slack channels. |
 | **Summarize** | Overview, decisions, actions and open questions, each linked to the moment it was said. You can edit it, tick off actions and correct the transcript. |
 | **Export** | PDF, Markdown, plain text, SRT, JSON, and the recording as WAV. |
@@ -62,6 +62,8 @@ sources and allowed services. A meeting never searches the memory of another spa
 - Search words from the meeting go to your Honcho server when it is connected.
 - GitHub and Slack are only read. Sidebrief copies the repositories and channels you name into memory and searches them on
   your Mac, so nothing said in a meeting goes to them.
+- When you first let Sidebrief recognize a voice, it downloads a model of 8 MB from Hugging Face. Voice profiles stay on this
+  Mac, encrypted, and are never copied to a server.
 - Once a day Sidebrief asks GitHub for the number of the newest version. You can turn this off in Settings, General.
 - Finished transcripts, summaries and saved facts go to your own Sidebrief server only when you enter its address and
   access token in Settings. That server can read them. Recordings never leave your Mac this way.
@@ -72,6 +74,17 @@ Tell people that you are recording. Many places require their consent.
 
 Recordings take about 700 MB for an hour. They stay until you delete them, unless you choose a time for a space in Settings,
 Spaces. Then older recordings are deleted for good, and their transcripts and summaries stay.
+
+## Voice profiles
+
+In People, open a person and turn on "Recognize this voice in later meetings". Sidebrief makes a profile from recordings in
+which you gave that person their name. Later it suggests the name when a speaker sounds alike, and you decide. It needs
+ElevenLabs, because the other services don't tell speakers apart. A voice profile is biometric data, so ask the person first.
+Turning the switch off, or deleting the person, deletes the profile.
+
+The model is [WeSpeaker ResNet34](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) by the WeSpeaker team and
+pyannote, converted to Core ML by [Fluid Inference](https://huggingface.co/FluidInference/speaker-diarization-coreml), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Sidebrief uses one fixed version and checks its files.
 
 ## Build and test
 
@@ -108,7 +121,8 @@ The optional server in `backend/` is TypeScript with PostgreSQL. See [STACK.md](
 
 ## Not there yet
 
-- After a lost connection ElevenLabs can't say who is who, so a person can get a new number. Give both the same name.
+- After a lost connection ElevenLabs can't say who is who, so a person can get a new number. Give both the same name, or let Sidebrief
+  recognize the voice.
 - On loudspeakers, repeated lines are left out by comparing words and time. Short ones can slip through. Headphones avoid it.
 - Email and Google Drive are not used in meetings.
 - Transcripts and summaries in the local database are not encrypted by Sidebrief. Use FileVault.

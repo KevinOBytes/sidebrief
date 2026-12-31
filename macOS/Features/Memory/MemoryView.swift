@@ -169,15 +169,15 @@ struct ConnectionEditor: View {
                     if connection.kind == .honcho {
                         TextField("Address", text: $connection.location)
                         TextField("Workspace", text: $connection.honchoWorkspace)
-                        TextField("Your peer name", text: $connection.honchoPeer, prompt: .hint("Optional"))
-                        SecureField("Access token", text: $honchoToken, prompt: .hint("Only if your server needs one"))
+                        TextField("Your peer name", text: $connection.honchoPeer, prompt: Text("Optional"))
+                        SecureField("Access token", text: $honchoToken, prompt: Text("Only if your server needs one"))
                     } else if connection.kind == .gitHub {
-                        TextField("Repositories", text: $connection.location, prompt: .hint("owner/name, owner/name"), axis: .vertical).lineLimit(1...4)
-                        SecureField("GitHub token", text: $gitHubToken, prompt: .hint("Paste it here"))
+                        long("Repositories", "owner/name, owner/name")
+                        SecureField("GitHub token", text: $gitHubToken, prompt: Text("Paste it here"))
                         Link("Make a token on GitHub", destination: URL(string: "https://github.com/settings/personal-access-tokens/new")!)
                     } else if connection.kind == .slack {
-                        TextField("Channels", text: $connection.location, prompt: .hint("general, project-x"), axis: .vertical).lineLimit(1...4)
-                        SecureField("Slack token", text: $slackToken, prompt: .hint("Paste it here"))
+                        long("Channels", "general, project-x")
+                        SecureField("Slack token", text: $slackToken, prompt: Text("Paste it here"))
                         Link("Make an app on Slack", destination: URL(string: "https://api.slack.com/apps")!)
                     } else {
                         LabeledContent(connection.kind == .chatGPTExport ? "File" : "File or folder") {
@@ -209,7 +209,6 @@ struct ConnectionEditor: View {
                 }
             }
             .formStyle(.grouped)
-            .multilineTextAlignment(.trailing)
             HStack {
                 if memory.connections.contains(where: { $0.id == connection.id }) {
                     Button("Disconnect", role: .destructive) {
@@ -229,6 +228,16 @@ struct ConnectionEditor: View {
             .padding(16)
         }
         .frame(width: 480, height: 560)
+    }
+
+    private func long(_ title: String, _ example: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+            TextField(title, text: $connection.location, prompt: .hint(example), axis: .vertical)
+                .lineLimit(1...4)
+                .labelsHidden()
+                .multilineTextAlignment(.leading)
+        }
     }
 
     private var isComplete: Bool {

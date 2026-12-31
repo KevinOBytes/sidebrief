@@ -19,8 +19,11 @@ or meeting content belong here.
 - **Track IDs start with `mic-` or `system-`**, because a saved piece keeps only the ID, and playback has to know the side.
 - **The evidence comes before the response** in `SuggestionAnswer.schema`. Models answer in that order, so the response can be
   shown while the rest is being written, with its quotes already checked. Don't move it back.
-- **No voice matching on the Mac.** Comparing pitch and five frequency bands gave two people with similar voices one name.
-  ElevenLabs labels speakers; the other services show "Others". A wrong name is worse than none.
+- **Voices are suggested, never assigned.** Comparing pitch and five frequency bands gave two people with similar voices one
+  name, so that is gone. ElevenLabs separates speakers. The owner approved voice profiles person by person on 2026-12-31: a
+  real speaker model compares them, and the user confirms. A wrong name is worse than none.
+- **The voice model is used without a package.** FluidAudio runs the same model but brings a prebuilt binary and much else.
+  The five files are pinned by commit and SHA-256 in `VoiceModel`. The limits in `VoiceMatcher` aren't tested on real calls yet.
 - **The agenda is material, not an instruction.** It can come from someone else's calendar invitation, so it never goes into
   the system prompt. The user's profile and the space's instructions do.
 - **Echoes are found by words and time** (`EchoFilter`), and only left out of the transcript. The recording keeps them.

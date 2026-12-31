@@ -1,4 +1,5 @@
 import Foundation
+import NaturalLanguage
 
 @MainActor
 public protocol AssistanceCoordinatorDelegate: AnyObject {
@@ -36,6 +37,10 @@ public final class AssistanceCoordinator {
         didSet { quietUntil = .distantPast }
     }
 
+    /// False when there is nothing to search, so that no time is spent on searching it well.
+    public var hasMemory = true
+    /// The language of the user's notes, as far as the Mac can tell.
+    var ownLanguage = Locale.current.language.languageCode?.identifier ?? "en"
     private let findMemory: @Sendable (String) async -> [MemoryPassage]
     private let now: () -> Date
     public private(set) var transcript: [TranscriptSegment] = []
@@ -258,9 +263,18 @@ public final class AssistanceCoordinator {
         // translation of a line finds what the line itself can't.
         let query = spoken.suffix(4).flatMap { [$0.text, $0.translation].compactMap { $0 } }.joined(separator: " ")
 
+        // Without live translation nothing else turns a foreign question into the words of the user's notes.
+        let foreign = hasMemory ? spoken.suffix(2).filter { $0.translation == nil && Self.isForeign($0.text, to: ownLanguage) } : []
+        let ownName = LanguageChoice.name(for: ownLanguage)
+
         task = Task { [weak self] in
             do {
                 var request = base
+                var query = query
+                if !foreign.isEmpty, let translated = await Self.translate(foreign, into: ownName, with: assistant) {
+                    query += " " + translated.value
+                    if let self { self.delegate?.assistance(self, didUse: translated.usage) }
+                }
                 if !query.isEmpty { request.memory = await findMemory(query) }
                 try Task.checkCancellation()
                 let result = try await assistant.suggest(request) { [weak self] card in
@@ -327,6 +341,34 @@ public final class AssistanceCoordinator {
             }.joined(separator: "\n"))
         }
         return parts.filter { !$0.isEmpty }.joined(separator: "\n\n")
+    }
+
+    /// Short or mixed text is taken as the user's own language, because a wrong guess costs time in every answer.
+    nonisolated static func isForeign(_ text: String, to own: String) -> Bool {
+        guard text.count >= 16 else { return false }
+        let recognizer = NLLanguageRecognizer()
+        recognizer.processString(text)
+        guard let best = recognizer.languageHypotheses(withMaximum: 1).first, best.value >= 0.8 else { return false }
+        return best.key.rawValue.prefix(2) != own.prefix(2)
+    }
+
+    /// Someone waits for the answer, so a slow translation is left out.
+    nonisolated private static func translate(
+        _ lines: [TranscriptSegment], into language: String, with assistant: MeetingAssistant, within limit: Duration = .milliseconds(1_500)
+    ) async -> Billed<String>? {
+        await withTaskGroup(of: Billed<String>?.self) { group in
+            group.addTask {
+                guard let result = try? await assistant.translate(lines, into: language, quickly: true) else { return nil }
+                return Billed(value: lines.compactMap { result.value[$0.id] }.joined(separator: " "), usage: result.usage)
+            }
+            group.addTask {
+                try? await Task.sleep(for: limit)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
     }
 
     // MARK: - What was said

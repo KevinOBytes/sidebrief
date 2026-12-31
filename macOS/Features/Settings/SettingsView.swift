@@ -73,7 +73,10 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
-        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
+        .safeAreaInset(edge: .bottom) {
+            Text("Voice model: [WeSpeaker](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) by the WeSpeaker team and pyannote, converted to Core ML by [Fluid Inference](https://huggingface.co/FluidInference/speaker-diarization-coreml), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).")
+                .font(.caption).foregroundStyle(.quiet).padding(8)
+        }
         .onAppear { launch.refresh() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in launch.refresh() }
         .sheet(isPresented: $updates.isPresentingUpdateSheet) { SoftwareUpdateSheet() }
@@ -105,9 +108,9 @@ struct ProfileSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField("Your name", text: $name, prompt: .hint(NSFullUserName()))
-                TextField("Role", text: $role, prompt: .hint("For example, head of security"))
-                TextField("Company or organization", text: $organization, prompt: .hint("Where you work"))
+                TextField("Your name", text: $name, prompt: Text(NSFullUserName()))
+                TextField("Role", text: $role, prompt: Text("For example, head of security"))
+                TextField("Company or organization", text: $organization, prompt: Text("Where you work"))
             }
             Section {
                 long("What you do", $work, "What you are responsible for, and for whom")
@@ -118,11 +121,16 @@ struct ProfileSettings: View {
             }
         }
         .formStyle(.grouped)
-        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 
     private func long(_ title: String, _ text: Binding<String>, _ example: String) -> some View {
-        TextField(title, text: text, prompt: .hint(example), axis: .vertical).lineLimit(2...5)
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+            TextField(title, text: text, prompt: .hint(example), axis: .vertical)
+                .lineLimit(2...5)
+                .labelsHidden()
+                .multilineTextAlignment(.leading)
+        }
     }
 }
 
@@ -142,15 +150,15 @@ struct TranscriptionSettings: View {
                 switch provider {
                 case .appleSpeech: EmptyView()
                 case .elevenlabs:
-                    SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: .hint("Paste your key"))
+                    SecureField("ElevenLabs API key", text: $elevenLabsKey, prompt: Text("Paste your key"))
                     ConnectionCheck { try await ElevenLabsStreamingSTTAdapter(apiKey: elevenLabsKey).check() }
                         .disabled(elevenLabsKey.isEmpty)
                 case .whisper:
-                    SecureField("OpenAI API key", text: $openAIKey, prompt: .hint("Paste your key"))
+                    SecureField("OpenAI API key", text: $openAIKey, prompt: Text("Paste your key"))
                     if openAIKey.hasPrefix("gsk_") {
                         Text("This is a Groq key. Choose Groq Whisper above and paste it there.").foregroundStyle(.caution)
                     }
-                case .groq: SecureField("Groq API key", text: $groqKey, prompt: .hint("Paste your key"))
+                case .groq: SecureField("Groq API key", text: $groqKey, prompt: Text("Paste your key"))
                 }
             } footer: {
                 Text(about).footnote()
@@ -166,7 +174,6 @@ struct TranscriptionSettings: View {
             }
         }
         .formStyle(.grouped)
-        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 
     private var about: String {
@@ -185,6 +192,7 @@ struct AssistantSettings: View {
     @AppStorage(SettingsKey.customEndpoint) private var endpoint = ""
     @AppStorage(SettingsKey.suggestionInterval) private var interval = 10.0
     @AppStorage(SettingsKey.summarizesAutomatically) private var summarizes = true
+    @AppStorage(SettingsKey.translatesUnfinished) private var translatesUnfinished = true
     @AppStorage(SettingsKey.monthlyLimit) private var limit = 0.0
     @State private var spent = 0.0
 
@@ -199,7 +207,7 @@ struct AssistantSettings: View {
                 case .anthropic: KeyField(title: "Anthropic API key", account: .anthropic)
                 case .openai: KeyField(title: "OpenAI API key", account: .openAI)
                 case .custom:
-                    TextField("Address", text: $endpoint, prompt: .hint(LLMClient.defaultCustomEndpoint))
+                    TextField("Address", text: $endpoint, prompt: Text(LLMClient.defaultCustomEndpoint))
                     KeyField(title: "Key, if it needs one", account: .customLLM)
                 }
             } footer: {
@@ -226,12 +234,13 @@ struct AssistantSettings: View {
                     Text("Every 20 seconds").tag(20.0)
                     Text("Every minute").tag(60.0)
                 }
+                Toggle("Translate sentences while they are being said", isOn: $translatesUnfinished)
                 Toggle("Write a summary when a meeting ends", isOn: $summarizes)
             } footer: {
-                Text("With \u{201C}Only when I ask\u{201D}, questions don't start a suggestion either. Press Help me answer or the shortcut.").footnote()
+                Text("With \u{201C}Only when I ask\u{201D}, questions don't start a suggestion either. Press Help me answer or the shortcut. Translating unfinished sentences shows their meaning sooner and asks the AI service more often. It applies only while you translate.").footnote()
             }
             Section {
-                TextField("Monthly limit in dollars", value: $limit, format: .number.precision(.fractionLength(0...2)), prompt: .hint("0 for no limit"))
+                TextField("Monthly limit in dollars", value: $limit, format: .number.precision(.fractionLength(0...2)), prompt: Text("0 for no limit"))
                 LabeledContent("Spent this month", value: "about \(MeetingFormat.cost(spent))")
             } footer: {
                 Text("At the limit, automatic suggestions, translation and automatic summaries stop until next month. Recording, transcription and what you ask for go on, so a month can cost a little more. The amount is an estimate, counted from this version on, and leaves out models whose price Sidebrief doesn't know.").footnote()
@@ -245,7 +254,6 @@ struct AssistantSettings: View {
             }
         }
         .formStyle(.grouped)
-        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 }
 
@@ -258,7 +266,7 @@ private struct KeyField: View {
         _key = Credential(account)
     }
 
-    var body: some View { SecureField(title, text: $key, prompt: .hint("Paste it here")) }
+    var body: some View { SecureField(title, text: $key, prompt: Text("Paste it here")) }
 }
 
 private struct ModelPicker: View {
@@ -280,7 +288,7 @@ private struct ModelPicker: View {
     var body: some View {
         if choices.isEmpty || isTyping || (!model.isEmpty && !choices.contains { $0.id == model }) {
             HStack {
-                TextField(title, text: $model, prompt: .hint("Model ID"))
+                TextField(title, text: $model, prompt: Text("Model ID"))
                 if !choices.isEmpty {
                     Button("Choose from list") {
                         model = ""
@@ -383,7 +391,6 @@ struct AudioSettings: View {
             }
         }
         .formStyle(.grouped)
-        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
         .onAppear {
             checks.refresh()
             microphones = AudioInput.all()
@@ -468,7 +475,7 @@ struct ServerSettings: View {
     var body: some View {
         Form {
             Section {
-                TextField("Address", text: $address, prompt: .hint("https://"))
+                TextField("Address", text: $address, prompt: Text("https://"))
                 if !address.isEmpty, AppSettings.backendURL() == nil {
                     Text("Use https, or http for a server on this Mac.").foregroundStyle(.caution)
                 }
@@ -494,6 +501,5 @@ struct ServerSettings: View {
             }
         }
         .formStyle(.grouped)
-        .multilineTextAlignment(.trailing) // A styled example would otherwise start at the label, and typed text at the end.
     }
 }

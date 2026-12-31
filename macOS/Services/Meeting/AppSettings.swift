@@ -34,6 +34,7 @@ public enum SettingsKey {
     public static let assistantProvider = "selected_llm_provider"
     public static let customEndpoint = "custom_llm_url"
     public static let suggestionInterval = "suggestion_interval_seconds"
+    public static let translatesUnfinished = "translates_unfinished"
     public static let summarizesAutomatically = "summarizes_automatically"
     public static let monthlyLimit = "monthly_limit_usd"
     public static let microphone = "microphone_id"
@@ -64,6 +65,7 @@ public struct AppSettings: Sendable, Equatable {
     public var summaryModel: String
     /// 0 means only when the user asks.
     public var suggestionInterval: TimeInterval
+    public var translatesUnfinished: Bool
     public var summarizesAutomatically: Bool
     /// In US dollars. 0 means no limit.
     public var monthlyLimit: Double
@@ -98,6 +100,7 @@ public struct AppSettings: Sendable, Equatable {
         // A missing value reads as 0, which would silently turn the suggestions off.
         let interval = (defaults.object(forKey: SettingsKey.suggestionInterval) as? NSNumber)?.doubleValue ?? 10
         suggestionInterval = interval == 0 || interval >= 5 ? interval : 10
+        translatesUnfinished = defaults.object(forKey: SettingsKey.translatesUnfinished) as? Bool ?? true
         summarizesAutomatically = defaults.object(forKey: SettingsKey.summarizesAutomatically) as? Bool ?? true
         monthlyLimit = max(0, defaults.double(forKey: SettingsKey.monthlyLimit))
         let language = text(SettingsKey.translationLanguage)

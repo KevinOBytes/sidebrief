@@ -328,6 +328,67 @@ struct LiveTranslatorTests {
     }
 }
 
+@Suite("Meetings in other languages")
+@MainActor
+struct ForeignMeetingTests {
+    @Test("A long sentence is translated while it is being said, and the finished line gets its own translation")
+    func previews() async {
+        actor Service {
+            var requests = 0
+            func answer(_ lines: [TranscriptSegment]) -> Billed<[String: String]> {
+                requests += 1
+                return Billed(
+                    value: Dictionary(uniqueKeysWithValues: lines.map { ($0.id, $0.text.uppercased()) }),
+                    usage: LLMUsage(promptTokens: 1, completionTokens: 1, costUSD: nil)
+                )
+            }
+        }
+        let service = Service()
+        let translator = LiveTranslator(previewGap: .zero, preview: { lines, _ in await service.answer(lines) }, translate: { lines, _ in await service.answer(lines) })
+        var previews: [String] = []
+        translator.onPreview = { previews.append($1) }
+        translator.setLanguage("en", backlog: [])
+        func say(_ text: String) { translator.addUnfinished(line(text, track: "system-m", at: 0, id: "a", isProvisional: true)) }
+        say("wir müssen das")
+        say("wir müssen das am Freitag")
+        #expect(await eventually { previews.count == 1 })
+        say("wir müssen das am Freitag noch einmal")
+        try? await Task.sleep(for: .milliseconds(30))
+        #expect(await service.requests == 1)
+
+        var transcript = TranscriptAssembler()
+        _ = transcript.apply(line("wir müssen", track: "system-m", at: 0, id: "a", isProvisional: true))
+        #expect(transcript.setPreview("we must", for: "a"))
+        #expect(transcript.apply(line("wir müssen das", track: "system-m", at: 0, id: "a", isProvisional: true)).translation == "we must")
+        #expect(transcript.apply(line("Wir müssen das klären.", track: "system-m", at: 0, id: "a")).translation == nil)
+        #expect(!transcript.setPreview("too late", for: "a"))
+    }
+
+    @Test("A question in another language also searches in the user's own")
+    func searchesInOwnLanguage() async {
+        actor Queries {
+            var all: [String] = []
+            func add(_ query: String) { all.append(query) }
+        }
+        let queries = Queries()
+        let coordinator = AssistanceCoordinator(
+            meetingId: "m",
+            assistant: MeetingAssistant(
+                provider: .openrouter, apiKey: "foreign", liveModel: "m", summaryModel: "m",
+                session: LLMStub.session(key: "foreign", reply: LLMStub.chat(#"{"lines":[{"number":1,"translation":"When does the release ship?"}]}"#))
+            ),
+            findMemory: { await queries.add($0); return [] }
+        )
+        coordinator.ownLanguage = "en"
+        coordinator.handleCommittedSegment(line("Wann wird die neue Version eigentlich veröffentlicht?", track: "system-m", at: 0))
+        for _ in 0..<200 where await queries.all.isEmpty { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(await queries.all.first?.hasSuffix("When does the release ship?") == true)
+
+        #expect(!AssistanceCoordinator.isForeign("When does the release ship to our customers?", to: "en"))
+        #expect(!AssistanceCoordinator.isForeign("Ja, genau.", to: "en"))
+    }
+}
+
 @Suite("Recordings")
 struct RecordingTests {
     private func tone(seconds: Double, amplitude: Int16) -> Data {

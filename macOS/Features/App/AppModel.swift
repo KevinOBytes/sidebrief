@@ -29,13 +29,15 @@ public final class AppModel: ObservableObject {
     public let live: LiveMeeting
     public let memory: MemorySettings
     public let store: LocalDatabaseStore
+    public let voices: VoiceLibrary
     private var settings = AppSettings()
     private var subscriptions: Set<AnyCancellable> = []
 
     private static let spaceKey = "selected_space_id"
 
-    init(store: LocalDatabaseStore = .shared, memory: MemorySettings = .shared, live: LiveMeeting? = nil) {
+    init(store: LocalDatabaseStore = .shared, memory: MemorySettings = .shared, live: LiveMeeting? = nil, voices: VoiceLibrary? = nil) {
         self.store = store
+        self.voices = voices ?? VoiceLibrary(store: store)
         self.memory = memory
         self.live = live ?? LiveMeeting(store: store)
 
@@ -104,7 +106,7 @@ public final class AppModel: ObservableObject {
         // Recording never waits for the memory. What was read before is searched until the new notes are in.
         if !memory.isLoading { memory.reload() }
         Task {
-            await live.start(.current(space: activeSpace, title: title, agenda: agenda, store: store, memory: memory))
+            await live.start(.current(space: activeSpace, title: title, agenda: agenda, store: store, memory: memory, voices: voices))
             // The call is in front from now on, so the help has to be above it.
             let opensPanel = UserDefaults.standard.object(forKey: SettingsKey.opensPanel) as? Bool ?? true
             if live.phase == .recording, opensPanel { showFloatingPanel() }
@@ -126,6 +128,7 @@ public final class AppModel: ObservableObject {
         FloatingPanelController.shared.hide()
         reloadMeetings()
         selectedMeetingId = meeting.id
+        learnVoices(in: meeting)
         if live.segments.isEmpty || live.isOverLimit || !AppSettings().summarizesAutomatically { return }
         summarize(meeting)
     }
@@ -239,6 +242,12 @@ public final class AppModel: ObservableObject {
         let isKnown = store.getSpeakerProfiles(spaceId: meeting.spaceId)
             .contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }
         if !isKnown { store.saveSpeakerProfile(SpeakerProfile(spaceId: meeting.spaceId, name: name)) }
+        if meeting.state == .completed { learnVoices(in: meeting) }
+    }
+
+    /// Only for the people whose switch is on and who have no profile yet.
+    private func learnVoices(in meeting: Meeting) {
+        Task { await voices.learnMissing(among: store.getSpeakerProfiles(spaceId: meeting.spaceId)) }
     }
 
     public func deleteMeeting(_ meeting: Meeting) {
