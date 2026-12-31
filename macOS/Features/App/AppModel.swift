@@ -47,6 +47,18 @@ public final class AppModel: ObservableObject {
         reloadFacts()
         memory.reload()
         observe()
+        if AppDataLocation.isLive { keepHouse() }
+    }
+
+    /// The app can stay open for weeks, so this can't happen at launch alone.
+    private func keepHouse() {
+        Task { [weak self] in
+            while !Task.isCancelled {
+                self?.deleteExpiredRecordings()
+                await UpdateCheckerService.shared.checkDaily()
+                try? await Task.sleep(for: .seconds(6 * 3_600))
+            }
+        }
     }
 
     private func observe() {
@@ -111,7 +123,7 @@ public final class AppModel: ObservableObject {
         FloatingPanelController.shared.hide()
         reloadMeetings()
         selectedMeetingId = meeting.id
-        if live.segments.isEmpty { return }
+        if live.segments.isEmpty || live.isOverLimit || !AppSettings().summarizesAutomatically { return }
         summarize(meeting)
     }
 
@@ -130,22 +142,16 @@ public final class AppModel: ObservableObject {
                 let summary = try await assistant.summarize(
                     meetingId: meeting.id, transcript: transcript, agenda: meeting.agenda, guidance: guidance
                 )
-                store.saveSummary(summary.value)
-                addCost(summary.usage, to: meeting.id)
+                var newest = summary.value
+                newest.version = (store.getSummary(meetingId: meeting.id)?.version ?? 0) + 1
+                store.saveSummary(newest)
+                store.addCost(summary.usage, toMeeting: meeting.id)
+                reloadMeetings()
             } catch {
                 summaryErrors[meeting.id] = error.localizedDescription
             }
             summarizing.remove(meeting.id)
         }
-    }
-
-    private func addCost(_ usage: LLMUsage, to id: String) {
-        guard var meeting = store.getMeeting(id: id) else { return }
-        meeting.totalPromptTokens += usage.promptTokens
-        meeting.totalCompletionTokens += usage.completionTokens
-        meeting.estimatedCostUSD += usage.costUSD ?? 0
-        store.saveMeeting(meeting)
-        reloadMeetings()
     }
 
     public func reloadMeetings() {
@@ -180,6 +186,25 @@ public final class AppModel: ObservableObject {
         if selectedMeetingId == meeting.id { selectedMeetingId = nil }
         if live.meeting?.id == meeting.id { live.clear() }
         reloadMeetings()
+    }
+
+    /// Deletes the audio for good. The transcript, the summary and the rest of the meeting stay.
+    public func deleteRecording(of meeting: Meeting) {
+        guard !(live.isActive && live.meeting?.id == meeting.id) else { return }
+        MeetingRecording.delete(meetingId: meeting.id)
+        store.deleteAudioChunks(meetingId: meeting.id)
+    }
+
+    /// The recordings that would go if `space` kept them for `days` days.
+    func expiredRecordings(in space: ContextSpace, days: Int) -> [Meeting] {
+        var space = space
+        space.retentionDays = days
+        return MeetingRecording.expired(store.getMeetings(spaceId: space.id), spaces: [space], withAudio: Set(store.recordingSizes().keys))
+    }
+
+    func deleteExpiredRecordings() {
+        guard spaces.contains(where: { $0.retentionDays > 0 }) else { return }
+        MeetingRecording.expired(store.getMeetings(), spaces: spaces, withAudio: Set(store.recordingSizes().keys)).forEach(deleteRecording)
     }
 
     /// A meeting that is still marked as running was cut short by a crash or a shutdown. What was saved is kept.

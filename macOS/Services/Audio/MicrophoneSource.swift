@@ -1,6 +1,6 @@
 @preconcurrency import AVFoundation
 
-/// Captures the default microphone, and starts again when the user plugs in another one.
+/// Captures the chosen microphone, or the Mac's default one, and starts again when the devices change.
 final class MicrophoneSource: @unchecked Sendable {
     enum Problem: LocalizedError {
         case notAllowed
@@ -18,13 +18,24 @@ final class MicrophoneSource: @unchecked Sendable {
 
     private let onAudio: @Sendable (Data) -> Void
     private let onProblem: @Sendable (String?) -> Void
+    /// Something the user should know although recording works.
+    private let onNotice: @Sendable (String?) -> Void
+    private let deviceId: String?
     /// Engine changes happen here, one at a time.
     private let queue = DispatchQueue(label: "com.sidebrief.audio.microphone", qos: .userInitiated)
     private var engine: AVAudioEngine?
     private var observer: (any NSObjectProtocol)?
     private var isStopped = false
 
-    init(onAudio: @escaping @Sendable (Data) -> Void, onProblem: @escaping @Sendable (String?) -> Void) {
+    /// - Parameter deviceId: The microphone the user chose, or nil for the one chosen in System Settings.
+    init(
+        deviceId: String? = nil,
+        onAudio: @escaping @Sendable (Data) -> Void,
+        onProblem: @escaping @Sendable (String?) -> Void,
+        onNotice: @escaping @Sendable (String?) -> Void = { _ in }
+    ) {
+        self.deviceId = deviceId
+        self.onNotice = onNotice
         self.onAudio = onAudio
         self.onProblem = onProblem
     }
@@ -45,6 +56,12 @@ final class MicrophoneSource: @unchecked Sendable {
         stopEngine()
         let engine = AVAudioEngine()
         let input = engine.inputNode
+        if let deviceId {
+            // Recording with another microphone is better than not recording.
+            let device = AudioInput.deviceID(for: deviceId)
+            if let device { try input.auAudioUnit.setDeviceID(device) }
+            onNotice(device == nil ? "The microphone you chose isn't connected, so the Mac's default one is used." : nil)
+        }
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0 else { throw Problem.noMicrophone }
 

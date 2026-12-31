@@ -13,6 +13,8 @@ public struct MeetingSetup {
     public var transcriptionProblem: String?
     public var vocabulary: [CustomVocabularyItem]
     public var speakerProfiles: [SpeakerProfile]
+    /// What this month had cost before the meeting.
+    public var spentThisMonth: Double
     public var findMemory: @Sendable (String) async -> [MemoryPassage]
 
     public init(
@@ -25,6 +27,7 @@ public struct MeetingSetup {
         transcriptionProblem: String? = nil,
         vocabulary: [CustomVocabularyItem] = [],
         speakerProfiles: [SpeakerProfile] = [],
+        spentThisMonth: Double = 0,
         findMemory: @escaping @Sendable (String) async -> [MemoryPassage] = { _ in [] }
     ) {
         self.space = space
@@ -36,6 +39,7 @@ public struct MeetingSetup {
         self.transcriptionProblem = transcriptionProblem
         self.vocabulary = vocabulary
         self.speakerProfiles = speakerProfiles
+        self.spentThisMonth = spentThisMonth
         self.findMemory = findMemory
     }
 
@@ -65,6 +69,7 @@ public struct MeetingSetup {
             transcriptionProblem: problem,
             vocabulary: vocabulary,
             speakerProfiles: profiles,
+            spentThisMonth: store.spending(),
             findMemory: memory.finder(for: space.id, facts: store.getMemoryFacts(for: space.id)) {
                 PastMeetings.passages(in: store, spaceId: space.id)
             }
@@ -110,6 +115,10 @@ public struct MeetingSetup {
             return (adapter, problem.map { "\($0) Apple's speech recognition is used instead." })
         }
 
+        func whisper(_ key: String) -> WhisperTranscriptionAdapter {
+            WhisperTranscriptionAdapter(apiKey: key, language: settings.spokenLanguage, vocabulary: vocabulary + names)
+        }
+
         switch settings.transcription {
         case .appleSpeech:
             return apple()
@@ -131,7 +140,18 @@ public struct MeetingSetup {
                 return apple(because: "\(space.name) doesn't allow OpenAI.")
             }
             guard !key.isEmpty else { return apple(because: "Add your OpenAI API key in Settings.") }
-            return (WhisperTranscriptionAdapter(apiKey: key), nil)
+            // The audio must go where the settings say it goes.
+            guard !key.hasPrefix("gsk_") else {
+                return apple(because: "The OpenAI key is a Groq key. Choose Groq Whisper in Settings, Transcription.")
+            }
+            return (whisper(key), nil)
+        case .groq:
+            let key = credentials.value(for: .groq)
+            guard space.allowedProviders.contains("groq") else {
+                return apple(because: "\(space.name) doesn't allow Groq. You can change that in Settings, Spaces.")
+            }
+            guard key.hasPrefix("gsk_") else { return apple(because: "Add your Groq API key in Settings.") }
+            return (whisper(key), nil)
         }
     }
 }

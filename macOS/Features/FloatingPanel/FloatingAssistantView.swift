@@ -12,6 +12,7 @@ struct FloatingAssistantView: View {
                 status
                 if live.isSuggesting { ProgressView().controlSize(.small).accessibilityLabel("Working") }
                 Spacer()
+                PauseSuggestions().labelStyle(.iconOnly)
                 Button("Help me answer") { live.requestHelp() }
                     .buttonStyle(MainActionStyle())
                     .disabled(!live.isActive)
@@ -23,7 +24,7 @@ struct FloatingAssistantView: View {
 
             Divider()
 
-            ForEach([MeetingProblem.microphone, .systemAudio, .transcription, .suggestions, .translation, .memory], id: \.self) { problem in
+            ForEach([MeetingProblem.microphone, .systemAudio, .transcription, .suggestions, .spending, .translation, .memory], id: \.self) { problem in
                 if let text = live.problems[problem] { ProblemRow(problem: problem, text: text, isNarrow: true) }
             }
 
@@ -37,7 +38,7 @@ struct FloatingAssistantView: View {
                         } else if let card = live.suggestion {
                             LatestSuggestion(latest: card, size: scale.suggestionBodySize)
                         } else {
-                            Text(live.isActive ? "Listening" : "Start a meeting to get suggestions here.")
+                            Text(live.isActive ? AssistantPane.waiting(live) : "Start a meeting to get suggestions here.")
                                 .foregroundStyle(.quiet)
                         }
                     }

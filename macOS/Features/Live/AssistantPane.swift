@@ -3,7 +3,15 @@ import SwiftUI
 /// Suggestions above, questions below.
 struct AssistantPane: View {
     @EnvironmentObject private var live: LiveMeeting
+    @ObservedObject private var hotKey = GlobalHotKey.shared
     @AppStorage("live_text_scale_preference") private var scale = TextScalePreference.regular
+
+    /// What to expect while there is no suggestion yet.
+    static func waiting(_ live: LiveMeeting) -> String {
+        if live.suggestionsArePaused { return "Suggestions are paused. Help me answer still works." }
+        if live.isOverLimit || AppSettings().suggestionInterval == 0 { return "Press Help me answer when you want a response." }
+        return "A response appears when someone asks a question, and regularly while people talk."
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -11,10 +19,11 @@ struct AssistantPane: View {
                 Text("Suggested response").font(.headline)
                 if live.isSuggesting { ProgressView().controlSize(.small).accessibilityLabel("Working") }
                 Spacer()
+                PauseSuggestions().labelStyle(.iconOnly).buttonStyle(.borderless)
                 Button("Help me answer", systemImage: "sparkles") { live.requestHelp() }
                     .buttonStyle(MainActionStyle())
                     .disabled(live.phase != .recording && live.phase != .paused)
-                    .help("Control-Option-Space, from any app")
+                    .help("\(hotKey.shortcut.name), from any app")
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 10)
@@ -33,9 +42,7 @@ struct AssistantPane: View {
                         LatestSuggestion(latest: card, size: scale.suggestionBodySize)
                     }
                     if live.suggestion == nil, live.pinnedSuggestion == nil {
-                        Text(live.isActive
-                            ? "A response appears when someone asks a question, and about every ten seconds while people talk."
-                            : "There were no suggestions.")
+                        Text(live.isActive ? Self.waiting(live) : "There were no suggestions.")
                             .foregroundStyle(.quiet)
                     }
                 }
@@ -47,6 +54,20 @@ struct AssistantPane: View {
             ChatPane(shrinksWhenEmpty: true)
         }
         .background(Color.primary.opacity(0.04))
+    }
+}
+
+/// Stops and starts the suggestions that come by themselves. The recording goes on.
+struct PauseSuggestions: View {
+    @EnvironmentObject private var live: LiveMeeting
+
+    var body: some View {
+        Button(
+            live.suggestionsArePaused ? "Resume suggestions" : "Pause suggestions",
+            systemImage: live.suggestionsArePaused ? "play.circle" : "pause.circle"
+        ) { live.pauseSuggestions(!live.suggestionsArePaused) }
+            .disabled(!live.isActive)
+            .help(live.suggestionsArePaused ? "Resume suggestions" : "Pause suggestions. The recording goes on.")
     }
 }
 

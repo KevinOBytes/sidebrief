@@ -38,9 +38,12 @@ private struct SpaceEditor: View {
     @State private var words: [CustomVocabularyItem] = []
     @State private var newWord = ""
     @State private var asksToDelete = false
+    /// A shorter time that would delete recordings, until the user confirms it.
+    @State private var shorter: (days: Int, recordings: Int)?
 
     private static let providers = [
-        ("elevenlabs", "ElevenLabs"), ("openrouter", "OpenRouter"), ("openai", "OpenAI"), ("anthropic", "Anthropic")
+        ("elevenlabs", "ElevenLabs"), ("openrouter", "OpenRouter"), ("openai", "OpenAI"), ("anthropic", "Anthropic"),
+        ("groq", "Groq")
     ]
 
     var body: some View {
@@ -66,6 +69,16 @@ private struct SpaceEditor: View {
                         }
                     ))
                 }
+            }
+            Section {
+                Picker("Keep recordings", selection: Binding(get: { space.retentionDays }, set: keepRecordings)) {
+                    Text("Until I delete them").tag(0)
+                    ForEach(Array(Set([7, 30, 90, 365, space.retentionDays])).filter { $0 > 0 }.sorted(), id: \.self) {
+                        Text("For \($0) days").tag($0)
+                    }
+                }
+            } footer: {
+                Text("Older recordings are deleted for good. Transcripts and summaries stay.").footnote()
             }
             Section {
                 ForEach(words) { word in
@@ -101,6 +114,19 @@ private struct SpaceEditor: View {
         .onChange(of: space) {
             if ContextSpace.isValidSpaceId(space.id), !space.name.trimmingCharacters(in: .whitespaces).isEmpty { model.save(space) }
         }
+        .confirmationDialog(
+            "Delete \(shorter?.recordings ?? 0) older recordings now?",
+            isPresented: Binding(get: { shorter != nil }, set: { if !$0 { shorter = nil } })
+        ) {
+            Button("Delete recordings", role: .destructive) {
+                guard let shorter else { return }
+                space.retentionDays = shorter.days
+                model.save(space)
+                model.deleteExpiredRecordings()
+            }
+        } message: {
+            Text("They are older than the time you chose. This can't be undone. Their transcripts and summaries stay.")
+        }
         .confirmationDialog("Delete \(space.name)?", isPresented: $asksToDelete) {
             Button("Delete space", role: .destructive) { model.delete(space) }
         } message: {
@@ -108,6 +134,11 @@ private struct SpaceEditor: View {
                 ? "Its meetings stay in the list of all meetings."
                 : "Its meetings stay on this Mac, in the list of all meetings. The copies on your server are deleted.")
         }
+    }
+
+    private func keepRecordings(for days: Int) {
+        let old = days > 0 ? model.expiredRecordings(in: space, days: days).count : 0
+        if old == 0 { space.retentionDays = days } else { shorter = (days, old) }
     }
 
     private func loadWords() {

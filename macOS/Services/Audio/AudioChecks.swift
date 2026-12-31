@@ -55,7 +55,10 @@ final class AudioChecks: ObservableObject {
 
     func toggleMicrophoneTest() {
         guard microphone == nil else { return stopMicrophoneTest() }
-        let source = MicrophoneSource(onAudio: meter(.microphone), onProblem: report(.microphone))
+        let source = MicrophoneSource(
+            deviceId: AudioCaptureService.chosenMicrophone,
+            onAudio: meter(.microphone), onProblem: report(.microphone), onNotice: report(.microphone)
+        )
         microphone = source
         problems[.microphone] = nil
         levels[.microphone] = 0

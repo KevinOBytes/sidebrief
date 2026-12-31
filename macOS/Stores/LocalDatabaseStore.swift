@@ -175,6 +175,11 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             content_json TEXT NOT NULL,
             created_at REAL
         );
+
+        CREATE TABLE IF NOT EXISTS local_spending (
+            month TEXT PRIMARY KEY,
+            usd REAL NOT NULL
+        );
         """
         queue.sync {
             sqlite3_exec(db, sql, nil, nil, nil)
@@ -189,6 +194,10 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             sqlite3_exec(db, "ALTER TABLE local_speaker_profiles ADD COLUMN gender_estimate TEXT;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_meetings ADD COLUMN master_audio_path TEXT;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_transcript_segments ADD COLUMN translation TEXT;", nil, nil, nil)
+            // Earlier versions saved 365 days without showing it to anyone. Nobody chose that, so nothing is deleted for it.
+            if userVersion() < 1 {
+                sqlite3_exec(db, "UPDATE local_context_spaces SET retention_days = 0; PRAGMA user_version = 1;", nil, nil, nil)
+            }
             // Earlier versions kept a full copy of each item here.
             sqlite3_exec(db, "UPDATE sync_outbox SET payload_json = '' WHERE payload_json <> '';", nil, nil, nil)
             sqlite3_exec(db, "DELETE FROM local_speaker_profiles WHERE rowid NOT IN (SELECT min(rowid) FROM local_speaker_profiles GROUP BY space_id, name);", nil, nil, nil)
@@ -201,6 +210,55 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS assistant_items_by_meeting ON local_assistant_items (meeting_id, created_at);
             """, nil, nil, nil)
         }
+    }
+
+    private func userVersion() -> Int {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
+        return Int(sqlite3_column_int(stmt, 0))
+    }
+
+    // MARK: - Spending
+
+    private static func month(of date: Date) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
+    }
+
+    /// Kept apart from the meetings, so that deleting a meeting doesn't make the month look cheaper.
+    public func addSpending(_ dollars: Double, at date: Date = Date()) {
+        guard dollars > 0 else { return }
+        queue.sync {
+            var stmt: OpaquePointer?
+            let sql = "INSERT INTO local_spending (month, usd) VALUES (?, ?) ON CONFLICT(month) DO UPDATE SET usd = usd + excluded.usd;"
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, Self.month(of: date), -1, SQLITE_TRANSIENT)
+                sqlite3_bind_double(stmt, 2, dollars)
+                sqlite3_step(stmt)
+            }
+            sqlite3_finalize(stmt)
+        }
+    }
+
+    public func spending(inMonthOf date: Date = Date()) -> Double {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, "SELECT usd FROM local_spending WHERE month = ?;", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            sqlite3_bind_text(stmt, 1, Self.month(of: date), -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_double(stmt, 0) : 0
+        }
+    }
+
+    /// Adds what a request about a finished meeting has cost to that meeting and to the month.
+    func addCost(_ usage: LLMUsage, toMeeting id: String) {
+        addSpending(usage.costUSD ?? 0)
+        guard var meeting = getMeeting(id: id) else { return }
+        meeting.totalPromptTokens += usage.promptTokens
+        meeting.totalCompletionTokens += usage.completionTokens
+        meeting.estimatedCostUSD += usage.costUSD ?? 0
+        saveMeeting(meeting)
     }
 
     // MARK: - Meeting Operations
@@ -1415,6 +1473,25 @@ public final class LocalDatabaseStore: @unchecked Sendable {
 
     public func saveAudioChunk(_ chunk: AudioChunk) {
         saveAudioChunks([chunk])
+    }
+
+    /// How many bytes of audio each meeting has.
+    public func recordingSizes() -> [String: Int64] {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            var sizes: [String: Int64] = [:]
+            let sql = "SELECT meeting_id, SUM(byte_count) FROM local_audio_chunks GROUP BY meeting_id;"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return sizes }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let id = sqlite3_column_text(stmt, 0) { sizes[String(cString: id)] = sqlite3_column_int64(stmt, 1) }
+            }
+            return sizes
+        }
+    }
+
+    public func deleteAudioChunks(meetingId: String) {
+        queue.sync { run("DELETE FROM local_audio_chunks WHERE meeting_id = ?;", with: [meetingId]) }
     }
 
     public func getAudioChunks(meetingId: String) -> [AudioChunk] {

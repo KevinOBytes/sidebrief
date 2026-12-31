@@ -6,6 +6,8 @@ public enum CaptureEvent: Sendable {
     case savedChunk(AudioChunk)
     /// What is wrong with a source, in words for the user, or nil when it works again.
     case problem(AudioSourceType, String?)
+    /// Something the user should know although recording works, or nil when it is over.
+    case notice(String?)
 }
 
 /// A stretch of captured audio, ready for transcription.
@@ -49,8 +51,16 @@ public final class AudioCaptureService: @unchecked Sendable {
     private var microphone: MicrophoneSource?
     private var systemAudio: SystemAudioSource?
 
-    public init() {
+    private let microphoneId: @Sendable () -> String?
+
+    /// - Parameter microphoneId: The microphone to use, asked for at each start. Nil is the Mac's default.
+    public init(microphoneId: @escaping @Sendable () -> String? = { AudioCaptureService.chosenMicrophone }) {
+        self.microphoneId = microphoneId
         (events, eventInput) = AsyncStream.makeStream(of: CaptureEvent.self)
+    }
+
+    public static var chosenMicrophone: String? {
+        UserDefaults.standard.string(forKey: SettingsKey.microphone).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     /// Starts both sources. Throws only when neither of them works.
@@ -80,8 +90,10 @@ public final class AudioCaptureService: @unchecked Sendable {
         lock.withLock { self.session = started }
 
         let microphone = MicrophoneSource(
+            deviceId: microphoneId(),
             onAudio: { [weak self] in self?.receive($0, from: .microphone) },
-            onProblem: { [eventInput] in eventInput.yield(.problem(.microphone, $0)) }
+            onProblem: { [eventInput] in eventInput.yield(.problem(.microphone, $0)) },
+            onNotice: { [eventInput] in eventInput.yield(.notice($0)) }
         )
         let systemAudio = SystemAudioSource(
             onAudio: { [weak self] in self?.receive($0, from: .systemAudio) },

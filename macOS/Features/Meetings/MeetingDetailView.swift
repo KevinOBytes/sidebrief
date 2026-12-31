@@ -21,6 +21,7 @@ struct MeetingDetailView: View {
     @State private var chat: [ChatMessage] = []
     @State private var speaker: SpeakerToName?
     @State private var asksToDelete = false
+    @State private var asksToDeleteRecording = false
     @State private var error: String?
     @State private var isExporting = false
     @State private var isFinding = false
@@ -54,6 +55,15 @@ struct MeetingDetailView: View {
             Button("Delete meeting and recording", role: .destructive) { model.deleteMeeting(meeting) }
         } message: {
             Text("This can't be undone.")
+        }
+        .confirmationDialog("Delete the recording of \(meeting.title)?", isPresented: $asksToDeleteRecording) {
+            Button("Delete recording", role: .destructive) {
+                player.stop()
+                model.deleteRecording(of: meeting)
+                load()
+            }
+        } message: {
+            Text("The transcript and the summary stay. This can't be undone.")
         }
         .errorAlert("That didn't work", message: $error)
     }
@@ -92,8 +102,12 @@ struct MeetingDetailView: View {
                 Button("Recording (WAV, not encrypted)", action: exportRecording).disabled(chunks.isEmpty)
             }
             .fixedSize()
-            Button("Delete", systemImage: "trash", role: .destructive) { asksToDelete = true }
+            Menu("Delete", systemImage: "trash") {
+                Button("Delete the recording only") { asksToDeleteRecording = true }.disabled(chunks.isEmpty)
+                Button("Delete the meeting", role: .destructive) { asksToDelete = true }
+            }
                 .labelStyle(.iconOnly)
+                .fixedSize()
                 .disabled(isRunning)
                 .help(isRunning ? "Stop the meeting first" : "Delete this meeting")
         }

@@ -20,6 +20,10 @@ public enum MeetingProblem: Hashable, Sendable {
     case memory
     /// The microphone also hears the loudspeakers.
     case echo
+    /// The month's spending limit is close or reached.
+    case spending
+    /// Something to know although everything works.
+    case notice
 }
 
 /// The numbers that change every moment. They are apart from `LiveMeeting` because every view that observes an object is
@@ -70,6 +74,9 @@ public final class LiveMeeting: ObservableObject {
     /// Stays in place while new suggestions arrive.
     @Published public private(set) var pinnedSuggestion: SuggestionCard?
     @Published public private(set) var isSuggesting = false
+    @Published public private(set) var suggestionsArePaused = false
+    /// The month's spending limit is reached. What the user asks for still works.
+    public private(set) var isOverLimit = false
 
     @Published public private(set) var chat: [ChatMessage] = []
     @Published public private(set) var isAnswering = false
@@ -216,6 +223,7 @@ public final class LiveMeeting: ObservableObject {
         meeting.totalCompletionTokens = usage.completionTokens
         meeting.estimatedCostUSD = usage.estimatedCostUSD
         store.saveMeeting(meeting)
+        store.addSpending(usage.estimatedCostUSD)
         self.meeting = meeting
         meters.levels = [:]
         phase = .idle
@@ -237,6 +245,8 @@ public final class LiveMeeting: ObservableObject {
         suggestion = nil
         pinnedSuggestion = nil
         isSuggesting = false
+        suggestionsArePaused = false
+        isOverLimit = false
         chatWork?.cancel()
         chat = []
         partialAnswer = nil
@@ -270,6 +280,7 @@ public final class LiveMeeting: ObservableObject {
         // The new translator starts without a language, also when the last meeting used the same one.
         translationLanguage = nil
         setTranslation(setup.settings.translationLanguage)
+        checkLimit()
     }
 
     private func makeTranslator(_ assistant: MeetingAssistant) {
@@ -293,6 +304,7 @@ public final class LiveMeeting: ObservableObject {
         problems[.echo] = nil
         problems[.microphone] = nil
         problems[.systemAudio] = nil
+        problems[.notice] = nil
     }
 
     // MARK: - While it runs
@@ -313,6 +325,40 @@ public final class LiveMeeting: ObservableObject {
             translationLanguage = nil
             setTranslation(settings.translationLanguage)
         }
+        checkLimit()
+    }
+
+    /// Stops the suggestions that come by themselves, while the recording and the transcript go on.
+    public func pauseSuggestions(_ isPaused: Bool) {
+        suggestionsArePaused = isPaused
+        assistance?.isPaused = isPaused
+    }
+
+    /// Recording and transcription always go on. A meeting that isn't written down can't be repeated.
+    private func checkLimit() {
+        guard let setup else { return }
+        let limit = setup.settings.monthlyLimit
+        let spent = setup.spentThisMonth + usage.estimatedCostUSD
+        let isOver = limit > 0 && spent >= limit
+        let text: String? = if isOver {
+            "This month's limit of \(MeetingFormat.cost(limit)) is reached. Automatic suggestions and translation have stopped. "
+                + "Recording, transcription and what you ask for go on."
+        } else if limit > 0, spent >= limit * 0.8 {
+            "This month has cost \(MeetingFormat.cost(spent)) of your \(MeetingFormat.cost(limit)) limit."
+        } else {
+            nil
+        }
+        if problems[.spending] != text { problems[.spending] = text }
+        guard isOver != isOverLimit else { return }
+        isOverLimit = isOver
+        assistance?.isOverLimit = isOver
+        translate(into: translationLanguage)
+    }
+
+    private func translate(into language: String?) {
+        translator?.setLanguage(
+            isOverLimit ? nil : language, backlog: transcript.segments.filter { !$0.isProvisional && $0.translation == nil }
+        )
     }
 
     public func setTranslation(_ language: String?) {
@@ -320,7 +366,7 @@ public final class LiveMeeting: ObservableObject {
         translationLanguage = language
         assistance?.language = language.map { LanguageChoice.name(for: $0) }
         problems[.translation] = nil
-        translator?.setLanguage(language, backlog: transcript.segments.filter { !$0.isProvisional && $0.translation == nil })
+        translate(into: language)
     }
 
     public func rename(title: String) {
@@ -404,6 +450,8 @@ public final class LiveMeeting: ObservableObject {
             store.saveAudioChunk(chunk)
         case .problem(let source, let message):
             problems[source == .microphone ? .microphone : .systemAudio] = message
+        case .notice(let message):
+            problems[.notice] = message
         }
     }
 
@@ -556,6 +604,7 @@ public final class LiveMeeting: ObservableObject {
         usage.audioDurationSeconds = elapsed
         usage.estimatedCostUSD += TranscriptionCost.dollars(elapsed, with: setup?.transcriberKind) - before
         self.usage = usage
+        checkLimit()
         assistance?.checkPeriodicCadence()
     }
 
@@ -569,6 +618,8 @@ public final class LiveMeeting: ObservableObject {
         } else {
             usage.isCostIncomplete = true
         }
+        // The meeting is already saved, so a later question is added to it.
+        if phase == .idle, let meeting { store.addCost(used, toMeeting: meeting.id) }
     }
 
     private func wait(within limit: Duration, _ condition: () -> Bool) async {
@@ -604,10 +655,11 @@ extension LiveMeeting: AssistanceCoordinatorDelegate {
 /// An estimate of what live transcription costs.
 enum TranscriptionCost {
     static func dollars(_ seconds: TimeInterval, with provider: STTProviderType?) -> Double {
-        // ElevenLabs and OpenAI bill the two tracks separately.
+        // The services bill the two tracks separately.
         switch provider {
         case .elevenlabs: seconds / 3_600 * 0.22 * 2
         case .whisper: seconds / 60 * 0.006 * 2
+        case .groq: seconds / 3_600 * 0.04 * 2
         default: 0
         }
     }

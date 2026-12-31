@@ -24,7 +24,13 @@ public final class AssistanceCoordinator {
     public var agenda = ""
     /// The user's own language while translation is on, by its name.
     public var language: String?
+    /// 0 means only when the user asks.
     public var evaluationCadenceSeconds: TimeInterval = 10
+    /// The user wants no suggestions for now. Asking for help still works.
+    public var isPaused = false
+    /// The month's spending limit is reached, so nothing is sent that the user didn't ask for.
+    public var isOverLimit = false
+    private var suggestsByItself: Bool { !isPaused && !isOverLimit && evaluationCadenceSeconds > 0 }
     public var assistant: MeetingAssistant {
         // New settings can fix whatever stopped the automatic suggestions.
         didSet { quietUntil = .distantPast }
@@ -109,7 +115,7 @@ public final class AssistanceCoordinator {
         if let early, early.id == segment.id {
             self.early = nil
             // The finished line often only adds punctuation. When a word changed, the answer may no longer fit.
-            if Self.words(in: segment.text) != early.words, isQuestion { start(.question) }
+            if Self.words(in: segment.text) != early.words, isQuestion, suggestsByItself { start(.question) }
             return
         }
         if isQuestion {
@@ -165,7 +171,7 @@ public final class AssistanceCoordinator {
 
     /// Keeps what was said earlier within reach without sending all of it every time. The lines wait when this fails.
     private func updateNotes() {
-        guard notesTask == nil, !unnoted.isEmpty else { return }
+        guard notesTask == nil, !unnoted.isEmpty, !isOverLimit else { return }
         let lines = unnoted, before = notes, assistant = assistant
         notesTask = Task { [weak self] in
             let result = try? await assistant.updateNotes(before, adding: lines)
@@ -181,7 +187,7 @@ public final class AssistanceCoordinator {
 
     /// Call about once a second. Suggests again when enough has been said and enough time has passed.
     public func checkPeriodicCadence() {
-        guard hasNewSpeech, now().timeIntervalSince(lastRun) >= evaluationCadenceSeconds else { return }
+        guard suggestsByItself, hasNewSpeech, now().timeIntervalSince(lastRun) >= evaluationCadenceSeconds else { return }
         // A finished line often only adds punctuation to the unfinished one that was already sent.
         guard Self.lastWords(in: spoken) != lastWords else {
             hasNewSpeech = false
@@ -209,7 +215,7 @@ public final class AssistanceCoordinator {
 
     @discardableResult
     private func startAutomatically(_ reason: TriggerReason) -> Bool {
-        guard now() >= quietUntil, now().timeIntervalSince(lastRun) >= Self.shortestGap else {
+        guard suggestsByItself, now() >= quietUntil, now().timeIntervalSince(lastRun) >= Self.shortestGap else {
             hasNewSpeech = true
             return false
         }
