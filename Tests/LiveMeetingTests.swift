@@ -358,10 +358,14 @@ struct ForeignMeetingTests {
 
         var transcript = TranscriptAssembler()
         _ = transcript.apply(line("wir müssen", track: "system-m", at: 0, id: "a", isProvisional: true))
-        #expect(transcript.setPreview("we must", for: "a"))
-        #expect(transcript.apply(line("wir müssen das", track: "system-m", at: 0, id: "a", isProvisional: true)).translation == "we must")
-        #expect(transcript.apply(line("Wir müssen das klären.", track: "system-m", at: 0, id: "a")).translation == nil)
-        #expect(!transcript.setPreview("too late", for: "a"))
+        let isShown = transcript.setPreview("we must", for: "a")
+        #expect(isShown)
+        let next = transcript.apply(line("wir müssen das", track: "system-m", at: 0, id: "a", isProvisional: true))
+        #expect(next.translation == "we must")
+        let finished = transcript.apply(line("Wir müssen das klären.", track: "system-m", at: 0, id: "a"))
+        #expect(finished.translation == nil)
+        let isLate = transcript.setPreview("too late", for: "a")
+        #expect(!isLate)
     }
 
     @Test("A question in another language also searches in the user's own")

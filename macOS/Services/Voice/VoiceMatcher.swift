@@ -3,8 +3,9 @@ import Foundation
 
 /// Compares voice profiles. Each one is a direction in 256 dimensions, and one person's voice keeps pointing the same way.
 enum VoiceMatcher {
-    /// Below this, two voices aren't called alike. It is on the strict side, because no name is better than a wrong one.
-    static let alike: Float = 0.55
+    /// Below this, two voices aren't called alike. With the Mac's own voices, one voice scored at least 0.86 with itself and
+    /// two similar ones 0.57. Real calls still have to confirm it. It is strict, because no name is better than a wrong one.
+    static let alike: Float = 0.65
     /// The best match has to be clearly better than the next person.
     static let lead: Float = 0.08
 
@@ -24,9 +25,9 @@ enum VoiceMatcher {
     /// One profile from several pieces, or nil when they seem to be from different people. That happens when a transcription
     /// service can't tell the others apart and one name stands for all of them.
     static func profile(from pieces: [[Float]]) -> [Float]? {
-        guard let rough = average(pieces) else { return nil }
-        let fitting = pieces.filter { similarity($0, rough) >= alike }
-        guard fitting.count * 4 >= pieces.count * 3 else { return nil }
+        // Compared with each other and not with their average, which lies near both voices when there are two.
+        let groups = pieces.map { piece in pieces.filter { similarity($0, piece) >= alike } }
+        guard let fitting = groups.max(by: { $0.count < $1.count }), fitting.count * 4 >= pieces.count * 3 else { return nil }
         return average(fitting)
     }
 

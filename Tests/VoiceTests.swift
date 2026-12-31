@@ -26,8 +26,10 @@ struct VoiceTests {
         for turn in 0..<3 {
             for (index, speaker) in speakers.enumerated() {
                 let start = Int64((turn * speakers.count + index) * seconds) * 1_000
-                let pcm = Data((0..<48_000 * seconds).flatMap { sample in
-                    withUnsafeBytes(of: Int16(Double(speaker.amplitude) * sin(Double(sample) * 2 * .pi * 200 / 48_000)).littleEndian) { Array($0) }
+                let pcm = Data((0..<48_000 * seconds).flatMap { (sample: Int) -> [UInt8] in
+                    let angle = Double(sample) * 2 * Double.pi * 200 / 48_000
+                    let value = Int16(Double(speaker.amplitude) * sin(angle))
+                    return withUnsafeBytes(of: value.littleEndian) { Array($0) }
                 })
                 store.saveAudioChunks(try await writer.append(pcm, startMs: Double(start)))
                 lines.append(TranscriptSegment(

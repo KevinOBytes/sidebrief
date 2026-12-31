@@ -94,7 +94,7 @@ struct PersonEditor: View {
                 case .waiting(let reason): Text(reason).font(.callout).foregroundStyle(.caution).fixedSize(horizontal: false, vertical: true)
                 case .off, .ready: EmptyView()
                 }
-                Text("Sidebrief then keeps a voice profile of this person, encrypted on this Mac, and suggests the name when a speaker sounds alike. Ask them first: in some places you need their consent. The first time, a model of 8 MB is downloaded from Hugging Face. It needs ElevenLabs, which tells speakers apart. Turning this off deletes the profile.")
+                Text("Sidebrief then keeps a voice profile of this person, encrypted on this Mac, and suggests the name when a speaker sounds alike. Ask them first: in some places you need their consent. The first time, a model of 8 MB is downloaded from Hugging Face. Recognizing voices needs ElevenLabs as the transcription service. Turning this off deletes the profile.")
                     .font(.callout).footnote()
             }
             HStack {

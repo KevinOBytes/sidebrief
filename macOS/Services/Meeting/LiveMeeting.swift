@@ -293,8 +293,11 @@ public final class LiveMeeting: ObservableObject {
 
     private func makeTranslator(_ assistant: MeetingAssistant) {
         let previews = setup?.settings.translatesUnfinished != false
+        let preview: @Sendable ([TranscriptSegment], String) async throws -> Billed<[String: String]> = {
+            try await assistant.translate($0, into: $1, quickly: true)
+        }
         let translator = LiveTranslator(
-            preview: previews ? { try await assistant.translate($0, into: $1, quickly: true) } : nil,
+            preview: previews ? preview : nil,
             translate: { try await assistant.translate($0, into: $1) }
         )
         translator.onPreview = { [weak self] id, text in
