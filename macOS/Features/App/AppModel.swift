@@ -22,6 +22,9 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var summarizing: Set<String> = []
     @Published public private(set) var summaryErrors: [String: String] = [:]
     @Published public private(set) var facts: [MemoryFact] = []
+    /// Saved meetings with a question that is being answered.
+    @Published private(set) var answering: Set<String> = []
+    @Published private(set) var answerErrors: [String: String] = [:]
 
     public let live: LiveMeeting
     public let memory: MemorySettings
@@ -131,11 +134,7 @@ public final class AppModel: ObservableObject {
         guard !summarizing.contains(meeting.id) else { return }
         summarizing.insert(meeting.id)
         summaryErrors[meeting.id] = nil
-        let space = spaces.first { $0.id == meeting.spaceId } ?? activeSpace
-        let settings = AppSettings()
-        let assistant = MeetingSetup.assistant(settings: settings, space: space)
-        let guidance = [settings.profile.text(for: settings.userName), space.customPrompt]
-            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let (assistant, guidance) = helper(for: spaces.first { $0.id == meeting.spaceId } ?? activeSpace)
         let transcript = store.getTranscriptSegments(meetingId: meeting.id)
         Task {
             do {
@@ -152,6 +151,68 @@ public final class AppModel: ObservableObject {
             }
             summarizing.remove(meeting.id)
         }
+    }
+
+    private func helper(for space: ContextSpace) -> (MeetingAssistant, guidance: String) {
+        let settings = AppSettings()
+        let guidance = [settings.profile.text(for: settings.userName), space.customPrompt]
+            .filter { !$0.isEmpty }.joined(separator: "\n\n")
+        return (assistantForTests ?? MeetingSetup.assistant(settings: settings, space: space), guidance)
+    }
+
+    /// Stands in for the user's AI service in tests.
+    var assistantForTests: MeetingAssistant?
+
+    /// Answers a question about a saved meeting and keeps both with it.
+    func ask(_ question: String, about meeting: Meeting) async {
+        let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !question.isEmpty, answering.insert(meeting.id).inserted else { return }
+        defer { answering.remove(meeting.id) }
+        answerErrors[meeting.id] = nil
+        store.saveChatMessage(ChatMessage(meetingId: meeting.id, sender: .user, text: question))
+        let (store, space) = (store, meeting.spaceId)
+        let (assistant, guidance) = helper(for: spaces.first { $0.id == space } ?? activeSpace)
+        let find = memory.finder(for: space, facts: store.getMemoryFacts(for: space)) {
+            PastMeetings.passages(in: store, spaceId: space, excluding: meeting.id)
+        }
+        do {
+            let answer = try await assistant.answer(
+                history: store.getChat(meetingId: meeting.id),
+                transcript: store.getTranscriptSegments(meetingId: meeting.id).filter { !$0.isProvisional },
+                memory: await find(question), agenda: meeting.agenda, guidance: guidance
+            )
+            store.saveChatMessage(ChatMessage(meetingId: meeting.id, sender: .assistant, text: answer.value))
+            store.addCost(answer.usage, toMeeting: meeting.id)
+            reloadMeetings()
+        } catch {
+            answerErrors[meeting.id] = error.localizedDescription
+        }
+    }
+
+    struct MeetingsAnswer {
+        let text: String
+        let meetings: [Meeting]
+    }
+
+    /// Answers a question from every finished meeting of one space. Only the parts that match are sent.
+    func ask(_ question: String, acrossMeetingsIn space: ContextSpace) async throws -> MeetingsAnswer {
+        let store = store
+        let passages = await Task.detached {
+            PassageIndex(PastMeetings.passages(in: store, spaceId: space.id)).search(question, limit: 14)
+        }.value
+        guard !passages.isEmpty else {
+            return MeetingsAnswer(text: "No meeting in \(space.name) mentions these words. Try other ones.", meetings: [])
+        }
+        let (assistant, guidance) = helper(for: space)
+        let answer = try await assistant.answer(
+            history: [ChatMessage(meetingId: "", sender: .user, text: question)], transcript: [], memory: passages, guidance: guidance
+        )
+        store.addSpending(answer.usage.costUSD ?? 0)
+        var sources: [Meeting] = []
+        for meeting in passages.compactMap({ PastMeetings.meeting(of: $0, in: meetings) }) where !sources.contains(where: { $0.id == meeting.id }) {
+            sources.append(meeting)
+        }
+        return MeetingsAnswer(text: answer.value, meetings: sources)
     }
 
     public func reloadMeetings() {

@@ -194,6 +194,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             sqlite3_exec(db, "ALTER TABLE local_speaker_profiles ADD COLUMN gender_estimate TEXT;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_meetings ADD COLUMN master_audio_path TEXT;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_transcript_segments ADD COLUMN translation TEXT;", nil, nil, nil)
+            sqlite3_exec(db, "ALTER TABLE local_transcript_segments ADD COLUMN original_text TEXT;", nil, nil, nil)
             // Earlier versions saved 365 days without showing it to anyone. Nobody chose that, so nothing is deleted for it.
             if userVersion() < 1 {
                 sqlite3_exec(db, "UPDATE local_context_spaces SET retention_days = 0; PRAGMA user_version = 1;", nil, nil, nil)
@@ -585,6 +586,33 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             sqlite3_finalize(stmt)
         }
         enqueueFinishedMeeting(meetingId)
+    }
+
+    /// Changes one finished line. What the transcription service wrote is kept beside it.
+    public func correctSegment(_ segment: TranscriptSegment, text: String, speaker: String) {
+        queue.sync {
+            // SQLite reads the old values on the right side, also for the column that is being changed.
+            run(
+                """
+                UPDATE local_transcript_segments SET original_text = COALESCE(original_text, text),
+                    translation = CASE WHEN text = ? THEN translation ELSE NULL END,
+                    text = ?, speaker_label = ?, revision = revision + 1
+                WHERE id = ?;
+                """,
+                with: [text, text, speaker, segment.id]
+            )
+        }
+        enqueueFinishedMeeting(segment.meetingId)
+    }
+
+    func originalText(ofSegment id: String) -> String? {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, "SELECT original_text FROM local_transcript_segments WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else { return nil }
+            sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_text(stmt, 0).map { String(cString: $0) } : nil
+        }
     }
 
     public func deleteTranscriptSegments(ids: [String]) {

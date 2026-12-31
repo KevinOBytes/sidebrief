@@ -6,6 +6,9 @@ struct MemoryView: View {
     @EnvironmentObject private var memory: MemorySettings
     @State private var editedConnection: MemoryConnection?
     @State private var editedFact: MemoryFact?
+    @State private var query = ""
+    /// What the last search found, or nil before the first one.
+    @State private var found: [MemoryPassage]?
 
     var body: some View {
         Page(
@@ -14,8 +17,11 @@ struct MemoryView: View {
         ) {
             sources
             facts
+            trial
         }
         .navigationTitle("Memory")
+        .task { await memory.lookForHoncho() }
+        .onChange(of: model.activeSpace.id) { found = nil }
         .sheet(item: $editedConnection) { ConnectionEditor(connection: $0) }
         .sheet(item: $editedFact) { FactEditor(fact: $0) }
     }
@@ -54,6 +60,35 @@ struct MemoryView: View {
             .fixedSize()
             .accessibilityLabel("Add a source")
         }
+    }
+
+    /// Shows what a meeting would find, so that a source can be judged before it is needed.
+    private var trial: some View {
+        RowGroup("Try a search") {
+            HStack {
+                TextField("Words from a meeting", text: $query, prompt: Text("For example, when does the release ship")).textFieldStyle(.plain)
+                    .onSubmit(search)
+                Button("Search", action: search).disabled(query.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            if let found {
+                ForEach(found) { passage in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(passage.title).fontWeight(.medium)
+                        Text(passage.text).font(.callout).foregroundStyle(.quiet).lineLimit(4)
+                    }
+                    .textSelection(.enabled)
+                    .help(passage.origin)
+                }
+                if found.isEmpty { Text("Nothing in \(model.activeSpace.name) matches these words.").foregroundStyle(.quiet) }
+            }
+            if let problem = memory.searchProblem { Text(problem).font(.callout).foregroundStyle(.caution) }
+        }
+    }
+
+    private func search() {
+        let (store, space, words) = (model.store, model.activeSpace.id, query)
+        let find = memory.finder(for: space, facts: model.facts) { PastMeetings.passages(in: store, spaceId: space) }
+        Task { found = await find(words) }
     }
 
     private var facts: some View {
@@ -143,6 +178,11 @@ private struct ConnectionEditor: View {
                                 Button("Choose", action: choose)
                             }
                         }
+                        if connection.kind == .notes {
+                            Toggle("Also read the folders inside it", isOn: Binding(
+                                get: { connection.includesSubfolders == true }, set: { connection.includesSubfolders = $0 }
+                            ))
+                        }
                     }
                 } footer: {
                     Text(help).font(.callout).footnote()
@@ -189,6 +229,7 @@ private struct ConnectionEditor: View {
         switch connection.kind {
         case .facts, .meetings: ""
         case .notes: "Choose a Markdown file such as MEMORY.md, AGENTS.md or SOUL.md, or a folder that holds them."
+        case .agentFiles: "Choose the folder that holds your projects. Only AGENTS.md, CLAUDE.md, GEMINI.md, MEMORY.md, SOUL.md, SOULS.md and USER.md are read in it."
         case .claudeSessions: "Choose the folder where Claude Code keeps its sessions, usually ~/.claude/projects."
         case .chatGPTExport: "In ChatGPT, open Settings, Data controls, Export data. Unpack the file you get by email and choose conversations.json."
         case .honcho: "Searches run against your own Honcho server while you talk. The search words come from the meeting."
@@ -197,7 +238,7 @@ private struct ConnectionEditor: View {
 
     private func choose() {
         let panel = NSOpenPanel()
-        panel.canChooseFiles = connection.kind != .claudeSessions
+        panel.canChooseFiles = ![.claudeSessions, .agentFiles].contains(connection.kind)
         panel.canChooseDirectories = connection.kind != .chatGPTExport
         // The sources live in folders whose names start with a dot.
         panel.showsHiddenFiles = true

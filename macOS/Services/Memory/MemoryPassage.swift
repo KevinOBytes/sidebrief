@@ -7,18 +7,21 @@ public enum MemorySourceKind: String, Codable, Sendable {
     case meetings
     /// Markdown notes such as MEMORY.md, AGENTS.md, SOUL.md or Hermes memory files.
     case notes
+    /// The files that AI tools read in each project: AGENTS.md, CLAUDE.md, MEMORY.md and SOUL.md.
+    case agentFiles
     case claudeSessions
     case chatGPTExport
     case honcho
 
     /// The kinds a user can connect.
-    public static let connectable: [MemorySourceKind] = [.notes, .claudeSessions, .chatGPTExport, .honcho]
+    public static let connectable: [MemorySourceKind] = [.notes, .agentFiles, .claudeSessions, .chatGPTExport, .honcho]
 
     public var displayName: String {
         switch self {
         case .facts: "Saved facts"
         case .meetings: "Past meetings"
         case .notes: "Notes"
+        case .agentFiles: "Agent files in projects"
         case .claudeSessions: "Claude sessions"
         case .chatGPTExport: "ChatGPT export"
         case .honcho: "Honcho"

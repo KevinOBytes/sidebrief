@@ -31,6 +31,33 @@ struct HonchoClient: Sendable {
         let representation: String
     }
 
+    /// Looks for a Honcho server at an address and returns the names of its workspaces, or nil when something else answers.
+    /// The list is empty when the server wants a token first.
+    static func workspaces(at address: String, token: String?, session: URLSession = .shared) async -> [String]? {
+        struct About: Decodable {
+            struct Info: Decodable { let title: String }
+            let info: Info
+        }
+        struct Workspaces: Decodable {
+            struct Item: Decodable { let id: String }
+            let items: [Item]
+        }
+        guard let url = URL(string: address), url.isSafeServiceAddress,
+              let (data, _) = try? await session.data(for: URLRequest(url: url.appending(path: "openapi.json"), timeoutInterval: 2)),
+              let about = try? JSONDecoder().decode(About.self, from: data),
+              // Other programs use the same port, so the token goes only to a server that says it is Honcho.
+              about.info.title.localizedCaseInsensitiveContains("honcho") else { return nil }
+
+        var request = URLRequest(url: url.appending(path: "v3/workspaces/list"), timeoutInterval: 2)
+        request.httpMethod = "POST"
+        request.httpBody = Data("{}".utf8)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if let token, !token.isEmpty { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        guard let (list, _) = try? await session.data(for: request),
+              let found = try? JSONDecoder().decode(Workspaces.self, from: list) else { return [] }
+        return found.items.map(\.id)
+    }
+
     func search(_ query: String, limit: Int) async throws -> [MemoryPassage] {
         async let messages = searchMessages(query, limit: limit)
         async let conclusions = searchConclusions(query, limit: limit)

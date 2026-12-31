@@ -188,7 +188,8 @@ struct ExportAndSpeakerTests {
         let long = String(repeating: "A long line that has to go on to the next page. ", count: 400) + "THE END"
         let segments = [line(long, track: "system-m", at: 0)]
         let service = MeetingExportService.shared
-        let pdf = try #require(PDFDocument(data: try #require(service.generatePDFData(meeting: meeting, segments: segments, summary: summary))))
+        let pdfData = try #require(service.generatePDFData(meeting: meeting, segments: segments, summary: summary))
+        let pdf = try #require(PDFDocument(data: pdfData))
         let texts = [
             service.generatePlainText(meeting: meeting, segments: segments, summary: summary),
             MeetingExportService.markdown(meeting: meeting, segments: segments, summary: summary),

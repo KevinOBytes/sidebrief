@@ -11,6 +11,8 @@ public struct MemoryConnection: Identifiable, Codable, Sendable, Hashable {
     public var spaceIds: Set<String>
     public var honchoWorkspace: String
     public var honchoPeer: String
+    /// Optional, because connections saved by earlier versions don't have it.
+    public var includesSubfolders: Bool?
 
     public init(
         id: String = UUID().uuidString,
@@ -19,7 +21,8 @@ public struct MemoryConnection: Identifiable, Codable, Sendable, Hashable {
         location: String,
         spaceIds: Set<String> = [],
         honchoWorkspace: String = "",
-        honchoPeer: String = ""
+        honchoPeer: String = "",
+        includesSubfolders: Bool? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -28,21 +31,29 @@ public struct MemoryConnection: Identifiable, Codable, Sendable, Hashable {
         self.spaceIds = spaceIds
         self.honchoWorkspace = honchoWorkspace
         self.honchoPeer = honchoPeer
+        self.includesSubfolders = includesSubfolders
     }
 
     /// Sources that exist in their usual places. They are offered to the user, never turned on.
     public static func detected(
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [MemoryConnection] {
-        let candidates: [(MemorySourceKind, String, String)] = [
-            (.notes, "Hermes memory", ".hermes/memories"),
-            (.notes, "Hermes SOUL.md", ".hermes/SOUL.md"),
-            (.claudeSessions, "Claude sessions", ".claude/projects")
-        ]
-        return candidates.compactMap { kind, name, path in
-            let url = home.appendingPathComponent(path)
+        let candidates: [(id: String, kind: MemorySourceKind, name: String, path: String)] = [
+            (".hermes/memories", .notes, "Hermes memory", ".hermes/memories"),
+            (".hermes/SOUL.md", .notes, "Hermes SOUL.md", ".hermes/SOUL.md"),
+            (".claude/projects", .claudeSessions, "Claude sessions", ".claude/projects"),
+            ("claude-memory", .notes, "Claude memory files", ".claude/projects"),
+            ("claude-instructions", .notes, "CLAUDE.md for all projects", ".claude/CLAUDE.md"),
+            ("codex-instructions", .notes, "Codex AGENTS.md", ".codex/AGENTS.md")
+        ] + ["AGENTS.md", "MEMORY.md", "SOUL.md", "SOULS.md"].map { ("home-\($0)", .notes, "\($0) in your home folder", $0) }
+            + ["Projects", "Developer", "Code", "src", "repos"].map { ("projects-\($0)", .agentFiles, "Agent files in \($0)", $0) }
+        return candidates.compactMap { candidate in
+            let url = home.appendingPathComponent(candidate.path)
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return MemoryConnection(id: "detected-\(path)", kind: kind, name: name, location: url.path)
+            return MemoryConnection(
+                id: "detected-\(candidate.id)", kind: candidate.kind, name: candidate.name, location: url.path,
+                includesSubfolders: candidate.id == "claude-memory" ? true : nil
+            )
         }
     }
 }
@@ -72,8 +83,10 @@ public actor MemoryLibrary {
     private struct Source: Hashable {
         let kind: MemorySourceKind
         let location: String
+        let includesSubfolders: Bool
 
         init(_ connection: MemoryConnection) {
+            includesSubfolders = connection.includesSubfolders == true
             kind = connection.kind
             location = connection.location
         }
@@ -239,7 +252,9 @@ public actor MemoryLibrary {
     private static func localSource(for connection: MemoryConnection) -> (any LocalMemorySource)? {
         let url = URL(fileURLWithPath: (connection.location as NSString).expandingTildeInPath)
         switch connection.kind {
-        case .notes: return NotesMemorySource(location: url)
+        case .notes: return NotesMemorySource(location: url, includesSubfolders: connection.includesSubfolders == true)
+        case .agentFiles:
+            return NotesMemorySource(location: url, includesSubfolders: true, names: NotesMemorySource.agentFileNames)
         case .claudeSessions: return ClaudeSessionsMemorySource(location: url)
         case .chatGPTExport: return ChatGPTExportMemorySource(location: url)
         case .honcho, .facts, .meetings: return nil

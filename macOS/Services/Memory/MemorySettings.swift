@@ -11,6 +11,9 @@ public final class MemorySettings: ObservableObject {
     /// What went wrong in the latest search, or nil.
     @Published public private(set) var searchProblem: String?
 
+    /// A Honcho server that runs on this Mac and isn't connected.
+    @Published private(set) var foundHoncho: MemoryConnection?
+
     private let defaults: UserDefaults
     private let library = MemoryLibrary()
     private let honchoToken: @MainActor () -> String
@@ -50,8 +53,21 @@ public final class MemorySettings: ObservableObject {
 
     /// Sources found in their usual places that aren't connected yet.
     public func suggestions() -> [MemoryConnection] {
-        let used = Set(connections.map(\.location))
-        return detect().filter { !used.contains($0.location) }
+        // Claude Code keeps its sessions and its notes in one folder, so the place alone doesn't say what is connected.
+        func key(_ connection: MemoryConnection) -> String { "\(connection.kind.rawValue) \(connection.location)" }
+        let used = Set(connections.map(key))
+        let honcho = connections.contains { $0.kind == .honcho } ? nil : foundHoncho
+        return detect().filter { !used.contains(key($0)) } + [honcho].compactMap { $0 }
+    }
+
+    /// Asks the usual address of a Honcho server on this Mac whether one is there.
+    func lookForHoncho() async {
+        guard !connections.contains(where: { $0.kind == .honcho }) else { return }
+        let address = "http://127.0.0.1:8000"
+        let workspaces = await HonchoClient.workspaces(at: address, token: honchoToken())
+        foundHoncho = workspaces.map {
+            MemoryConnection(id: "detected-honcho", kind: .honcho, name: "Honcho", location: address, honchoWorkspace: $0.first ?? "")
+        }
     }
 
     /// Reads the sources again, so that notes written since the last meeting are found.

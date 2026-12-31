@@ -5,6 +5,7 @@ struct MeetingsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var query = ""
     @State private var spaceId = ""
+    @State private var isAsking = false
     /// What the search found, or nil until it has run.
     @State private var found: [Meeting]?
 
@@ -50,6 +51,16 @@ struct MeetingsView: View {
                     .padding(12)
                 }
                 list
+                Divider()
+                Button("Ask your meetings", systemImage: "questionmark.bubble") { isAsking = true }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.primary)
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .sheet(isPresented: $isAsking) {
+                // Meetings of different spaces are never mixed, so "All spaces" means the active one here.
+                AskMeetingsView(space: model.spaces.first { $0.id == spaceId } ?? model.activeSpace)
             }
             .frame(minWidth: 220, idealWidth: 270, maxWidth: 380, maxHeight: .infinity)
 
