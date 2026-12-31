@@ -15,7 +15,7 @@ struct StorageTests {
 
         let meeting = Meeting(
             id: "m-\(UUID().uuidString)",
-            spaceId: "space-eqty",
+            spaceId: "space-client",
             title: "Q3 Product Architecture",
             state: .scheduled,
             agenda: "Review roadmap and capture pipeline",
@@ -28,7 +28,7 @@ struct StorageTests {
         let fetched = store.getMeeting(id: meeting.id)
         #expect(fetched != nil)
         #expect(fetched?.id == meeting.id)
-        #expect(fetched?.spaceId == "space-eqty")
+        #expect(fetched?.spaceId == "space-client")
         #expect(fetched?.title == "Q3 Product Architecture")
         #expect(fetched?.state == .scheduled)
         #expect(fetched?.version == 1)
@@ -57,14 +57,14 @@ struct StorageTests {
 
         let m1 = Meeting(
             id: "m-1",
-            spaceId: "space-eqty",
+            spaceId: "space-client",
             title: "Q3 Product Architecture",
             state: .completed,
             agenda: "Review roadmap and capture pipeline"
         )
         let m2 = Meeting(
             id: "m-2",
-            spaceId: "space-eqty",
+            spaceId: "space-client",
             title: "Executive Compensation Review",
             state: .completed,
             agenda: "Budget allocations"
@@ -86,10 +86,10 @@ struct StorageTests {
         #expect(all.count == 3)
 
         // Filter by space
-        let eqtyMeetings = store.getMeetings(spaceId: "space-eqty")
-        #expect(eqtyMeetings.count == 2)
-        #expect(eqtyMeetings.contains(where: { $0.id == "m-1" }))
-        #expect(eqtyMeetings.contains(where: { $0.id == "m-2" }))
+        let workMeetings = store.getMeetings(spaceId: "space-client")
+        #expect(workMeetings.count == 2)
+        #expect(workMeetings.contains(where: { $0.id == "m-1" }))
+        #expect(workMeetings.contains(where: { $0.id == "m-2" }))
 
         // Filter by search query
         let searchArchitecture = store.getMeetings(query: "Architecture")
@@ -101,7 +101,7 @@ struct StorageTests {
         #expect(searchBudget[0].id == "m-2")
 
         // Delete meeting
-        store.deleteMeeting(id: "m-1", spaceId: "space-eqty")
+        store.deleteMeeting(id: "m-1", spaceId: "space-client")
         let afterDelete = store.getMeetings()
         #expect(afterDelete.count == 2)
         #expect(!afterDelete.contains(where: { $0.id == "m-1" }))
@@ -119,7 +119,7 @@ struct StorageTests {
         let store = LocalDatabaseStore(databaseURL: dbURL)
 
         let meetingId = "m-ts-1"
-        let parentMeeting = Meeting(id: meetingId, spaceId: "space-eqty", title: "Architecture Session", state: .completed)
+        let parentMeeting = Meeting(id: meetingId, spaceId: "space-client", title: "Architecture Session", state: .completed)
         store.saveMeeting(parentMeeting)
 
         let segments = [
@@ -139,7 +139,7 @@ struct StorageTests {
                 trackId: "sys",
                 providerSegmentId: "seg-2",
                 speakerLabel: "Alice",
-                text: "Thanks Kevin, we are ready to discuss Neon PostgreSQL and R2 storage.",
+                text: "Thanks Alex, we are ready to discuss Neon PostgreSQL and R2 storage.",
                 startOffsetMs: 2600,
                 endOffsetMs: 6000
             )
@@ -164,7 +164,7 @@ struct StorageTests {
                 DecisionItem(title: "Use Neon for sync", rationale: "Built-in pgvector and RLS support", status: "confirmed")
             ],
             actionItems: [
-                ActionItem(task: "Finalize SQLite queries", assignee: "Kevin", dueDate: "Today", status: "completed")
+                ActionItem(task: "Finalize SQLite queries", assignee: "Alex", dueDate: "Today", status: "completed")
             ],
             unresolvedQuestions: ["Should we add cloud R2 sync retry limits?"],
             followUpEmailDraft: "Hi Team,\nGreat meeting today. Action items attached."
@@ -180,7 +180,7 @@ struct StorageTests {
         #expect(fetchedSummary?.decisions.count == 1)
         #expect(fetchedSummary?.decisions[0].title == "Use Neon for sync")
         #expect(fetchedSummary?.actionItems.count == 1)
-        #expect(fetchedSummary?.actionItems[0].assignee == "Kevin")
+        #expect(fetchedSummary?.actionItems[0].assignee == "Alex")
         #expect(fetchedSummary?.followUpEmailDraft?.contains("Action items attached") == true)
 
         // Test Deep Search across transcript segments and summary content
@@ -196,7 +196,7 @@ struct StorageTests {
         #expect(unmatched.isEmpty)
 
         // Delete meeting cascading check
-        store.deleteMeeting(id: meetingId, spaceId: "space-eqty")
+        store.deleteMeeting(id: meetingId, spaceId: "space-client")
         #expect(store.getTranscriptSegments(meetingId: meetingId).isEmpty)
         #expect(store.getSummary(meetingId: meetingId) == nil)
 
@@ -214,7 +214,7 @@ struct StorageTests {
 
         let meeting = Meeting(
             id: "m-outbox-1",
-            spaceId: "space-tkoresearch",
+            spaceId: "space-research",
             title: "Autonomous Agent Architecture",
             state: .completed
         )
@@ -245,7 +245,7 @@ struct StorageTests {
 
         let fact1 = MemoryFact(
             id: "mem-1",
-            spaceId: "space-eqty",
+            spaceId: "space-client",
             category: "Architecture",
             key: "Database",
             value: "Neon PostgreSQL",
@@ -254,7 +254,7 @@ struct StorageTests {
         )
         let fact2 = MemoryFact(
             id: "mem-2",
-            spaceId: "space-eqty",
+            spaceId: "space-client",
             category: "Architecture",
             key: "Storage",
             value: "Cloudflare R2",
@@ -276,10 +276,10 @@ struct StorageTests {
         store.saveMemoryFact(personalFact)
 
         // Verify retrieval & space isolation
-        let eqtyFacts = store.getMemoryFacts(for: "space-eqty")
-        #expect(eqtyFacts.count == 2)
-        #expect(eqtyFacts[0].id == "mem-1") // pinned first
-        #expect(eqtyFacts[1].id == "mem-2")
+        let workFacts = store.getMemoryFacts(for: "space-client")
+        #expect(workFacts.count == 2)
+        #expect(workFacts[0].id == "mem-1") // pinned first
+        #expect(workFacts[1].id == "mem-2")
 
         let personalFacts = store.getMemoryFacts(for: "space-personal")
         #expect(personalFacts.count == 1)
@@ -291,13 +291,13 @@ struct StorageTests {
         updatedFact2.isPinned = true
         store.saveMemoryFact(updatedFact2)
 
-        let reloaded = store.getMemoryFacts(for: "space-eqty")
+        let reloaded = store.getMemoryFacts(for: "space-client")
         #expect(reloaded.first(where: { $0.id == "mem-2" })?.value == "Cloudflare R2 Encrypted Chunks")
         #expect(reloaded.first(where: { $0.id == "mem-2" })?.isPinned == true)
 
         // Delete fact
-        store.deleteMemoryFact(id: "mem-1", spaceId: "space-eqty")
-        let afterDelete = store.getMemoryFacts(for: "space-eqty")
+        store.deleteMemoryFact(id: "mem-1", spaceId: "space-client")
+        let afterDelete = store.getMemoryFacts(for: "space-client")
         #expect(afterDelete.count == 1)
         #expect(afterDelete[0].id == "mem-2")
 
@@ -315,9 +315,9 @@ struct StorageTests {
 
         let workAccount = EmailAccountConfig(
             id: "email-work",
-            spaceId: "space-eqty",
+            spaceId: "space-client",
             accountName: "Work Google Workspace",
-            emailAddress: "kevin@eqty.internal",
+            emailAddress: "alex@work.example",
             imapHost: "imap.gmail.com",
             imapPort: 993,
             useTls: true,
@@ -328,9 +328,9 @@ struct StorageTests {
 
         let advisoryAccount = EmailAccountConfig(
             id: "email-advisory",
-            spaceId: "space-eqty",
-            accountName: "TKO Advisory Mail",
-            emailAddress: "kevin@tko.internal",
+            spaceId: "space-client",
+            accountName: "Advisory Mail",
+            emailAddress: "alex@advisory.example",
             imapHost: "imap.fastmail.com",
             imapPort: 993,
             useTls: true,
@@ -343,7 +343,7 @@ struct StorageTests {
             id: "email-personal",
             spaceId: "space-personal",
             accountName: "Personal iCloud",
-            emailAddress: "kevin@icloud.com",
+            emailAddress: "alex@home.example",
             imapHost: "imap.mail.me.com",
             imapPort: 993,
             useTls: true,
@@ -357,21 +357,21 @@ struct StorageTests {
         store.saveEmailAccount(personalAccount)
 
         // Test retrieval & space isolation
-        let eqtyAccounts = store.getEmailAccounts(for: "space-eqty")
-        #expect(eqtyAccounts.count == 2)
-        #expect(eqtyAccounts.contains(where: { $0.emailAddress == "kevin@eqty.internal" }))
-        #expect(eqtyAccounts.contains(where: { $0.emailAddress == "kevin@tko.internal" }))
-        #expect(!eqtyAccounts.contains(where: { $0.emailAddress == "kevin@icloud.com" }))
+        let workAccounts = store.getEmailAccounts(for: "space-client")
+        #expect(workAccounts.count == 2)
+        #expect(workAccounts.contains(where: { $0.emailAddress == "alex@work.example" }))
+        #expect(workAccounts.contains(where: { $0.emailAddress == "alex@advisory.example" }))
+        #expect(!workAccounts.contains(where: { $0.emailAddress == "alex@home.example" }))
 
         let personalAccounts = store.getEmailAccounts(for: "space-personal")
         #expect(personalAccounts.count == 1)
-        #expect(personalAccounts[0].emailAddress == "kevin@icloud.com")
+        #expect(personalAccounts[0].emailAddress == "alex@home.example")
 
         // Delete account
         store.deleteEmailAccount(id: "email-work")
-        let remainingEqty = store.getEmailAccounts(for: "space-eqty")
-        #expect(remainingEqty.count == 1)
-        #expect(remainingEqty[0].id == "email-advisory")
+        let remainingWork = store.getEmailAccounts(for: "space-client")
+        #expect(remainingWork.count == 1)
+        #expect(remainingWork[0].id == "email-advisory")
 
         // Cleanup
         try? FileManager.default.removeItem(at: tempDir)
