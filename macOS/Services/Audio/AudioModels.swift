@@ -22,20 +22,6 @@ public struct AudioLevelMeter: Sendable {
     }
 }
 
-public enum AudioCaptureState: String, Sendable {
-    case idle
-    case initializing
-    case capturing
-    case paused
-    case degraded
-    case failed
-}
-
-public enum SystemCaptureScope: Sendable, Hashable {
-    case wholeSystem
-    case selectedApplication(bundleId: String, appName: String)
-}
-
 public struct AudioDeviceItem: Identifiable, Sendable, Hashable {
     public let id: String
     public let name: String

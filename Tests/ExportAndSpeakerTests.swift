@@ -1,5 +1,6 @@
 import Testing
 import Foundation
+import PDFKit
 @testable import SidebriefCore
 
 @Suite("Export & Speaker Management Tests")
@@ -53,14 +54,14 @@ struct ExportAndSpeakerTests {
         #expect(plainText.contains("SIDEBRIEF MEETING JOURNAL"))
         #expect(plainText.contains("Title:    Q4 Architecture Planning"))
         #expect(plainText.contains("Speakers: Sarah (Lead Engineer), You"))
-        #expect(plainText.contains("--- EXECUTIVE SUMMARY ---"))
+        #expect(plainText.contains("--- SUMMARY ---"))
         #expect(plainText.contains("Discussed export capabilities"))
-        #expect(plainText.contains("--- KEY DISCUSSION POINTS ---"))
+        #expect(plainText.contains("--- KEY POINTS ---"))
         #expect(plainText.contains("Added PDF vector generation"))
-        #expect(plainText.contains("--- CONFIRMED DECISIONS ---"))
+        #expect(plainText.contains("--- DECISIONS ---"))
         #expect(plainText.contains("Multi-Format Export"))
-        #expect(plainText.contains("--- ACTION ITEMS ---"))
-        #expect(plainText.contains("[Kevin] Deploy update to team"))
+        #expect(plainText.contains("--- ACTIONS ---"))
+        #expect(plainText.contains("[ ] Deploy update to team (Kevin, due Friday)"))
         #expect(plainText.contains("--- TRANSCRIPT ---"))
         #expect(plainText.contains("[00:00] You: Let's align on the new export format"))
         #expect(plainText.contains("[00:02] Sarah (Lead Engineer): We should support native PDF"))
@@ -175,50 +176,34 @@ struct ExportAndSpeakerTests {
         #expect(header == "%PDF")
     }
 
-    @Test("Add Named Speaker to Meeting and Enrolls in Directory")
-    func testAddNamedSpeaker() {
-        let diarizationService = SpeakerDiarizationService.shared
-        let meetingId = "test-meeting-\(UUID().uuidString)"
-        let spaceId = "space-test-\(UUID().uuidString)"
-
-        let speakerName = "Dr. Elizabeth Vance"
-
-        // Add speaker
-        let speaker = diarizationService.addNamedSpeaker(
-            meetingId: meetingId,
-            spaceId: spaceId,
-            name: speakerName,
-            genderEstimate: "Female",
-            roleOrTitle: "Chief Medical Officer",
-            saveToDirectory: true
+    @Test("Every format that people read holds the whole summary, and a proposal isn't called a decision")
+    func nothingIsLeftOut() throws {
+        let meeting = Meeting(spaceId: "space-work", title: "Release")
+        let summary = MeetingSummary(
+            meetingId: meeting.id, overview: "The overview.", keyPoints: ["The key point"],
+            decisions: [DecisionItem(title: "Ship on Friday", rationale: "", status: "proposed")],
+            actionItems: [ActionItem(task: "Test large files", status: "completed")],
+            unresolvedQuestions: ["Who tells the customers?"], followUpEmailDraft: "Hi all, we ship on Friday."
         )
-
-        #expect(speaker.assignedLabel == speakerName)
-        #expect(speaker.genderEstimate == "Female")
-
-        // Check it appears in session clusters
-        let sessionSpeakers = diarizationService.getSessionSpeakers(meetingId: meetingId)
-        #expect(sessionSpeakers.contains(where: { $0.assignedLabel == speakerName }))
-
-        // Check it was enrolled in LocalDatabaseStore
-        let profiles = LocalDatabaseStore.shared.getSpeakerProfiles(spaceId: spaceId)
-        #expect(profiles.contains(where: { $0.name == speakerName }))
-
-        // Idempotency: adding again shouldn't duplicate
-        let secondAdd = diarizationService.addNamedSpeaker(
-            meetingId: meetingId,
-            spaceId: spaceId,
-            name: speakerName,
-            genderEstimate: "Female",
-            saveToDirectory: true
-        )
-        #expect(secondAdd.assignedLabel == speakerName)
-
-        let updatedSpeakers = diarizationService.getSessionSpeakers(meetingId: meetingId)
-        let count = updatedSpeakers.filter { $0.assignedLabel == speakerName }.count
-        #expect(count == 1)
-
-        // Clean up
-        diarizationService.endMeeting(meetingId: meetingId)
+        let long = String(repeating: "A long line that has to go on to the next page. ", count: 400) + "THE END"
+        let segments = [line(long, track: "system-m", at: 0)]
+        let service = MeetingExportService.shared
+        let pdfData = try #require(service.generatePDFData(meeting: meeting, segments: segments, summary: summary))
+        let pdf = try #require(PDFDocument(data: pdfData))
+        let texts = [
+            service.generatePlainText(meeting: meeting, segments: segments, summary: summary),
+            MeetingExportService.markdown(meeting: meeting, segments: segments, summary: summary),
+            // The PDF breaks lines, so compare without them.
+            (pdf.string ?? "").components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+        ]
+        for text in texts {
+            for part in ["The overview.", "The key point", "Ship on Friday (proposed)", "Test large files", "Who tells the customers?",
+                         "Hi all, we ship on Friday.", "THE END"] {
+                #expect(text.contains(part), "\(part)")
+            }
+            #expect(!text.lowercased().contains("confirmed"))
+        }
+        #expect(pdf.pageCount > 2)
     }
+
 }

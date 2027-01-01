@@ -1,43 +1,26 @@
-# Sidebrief — Technology Stack & Tools
+# Technology
 
-## Native Client (macOS)
-- **Language**: Swift 6 (Swift 6.3.3 / macOS 26 SDK)
-- **UI Frameworks**: SwiftUI (Main window, Inspector, Live Transcript, Settings), AppKit (`NSPanel` HUD for non-activating floating assistant panel, `NSStatusBar` menu-bar integration, global event monitors)
-- **Capture Engines**:
-  - `ScreenCaptureKit` (`SCStream`, `SCStreamConfiguration`, `SCContentFilter`) for macOS system audio (both whole-system and per-app capture)
-  - `AVFoundation` (`AVCaptureSession`, `AVAudioEngine`, `AVCaptureDevice`) for microphone input capture with device selection
-- **Audio Processing**:
-  - `AVAudioConverter` / CoreAudio for realtime format conversion, sample rate conversion (e.g. 48kHz archival to 16kHz PCM mono for STT), and RMS/peak power metering
-- **Cryptography & Local Security**:
-  - Apple `CryptoKit` (`AES.GCM` / `ChaChaPoly`, `SHA256`) for authenticated chunk-level audio encryption
-  - macOS Keychain Services for master encryption keys and session tokens
-- **Local Database**:
-  - SQLite3 (`libsqlite3`) via Swift wrapper for local meeting journal, transcript ledger, search cache, and durable sync outbox
+## The Mac app
 
-## Cloud & Backend Services
-- **Cloud Database**: Neon PostgreSQL (PostgreSQL 18+)
-  - Row-Level Security (RLS) policies by context space and user ID
-  - `pgvector` for dense semantic vector embeddings (HNSW index)
-  - PostgreSQL Full-Text Search (`tsvector`, `tsquery`, GIN index) for lexical retrieval
-- **Backend API**:
-  - TypeScript / Node.js & Cloudflare Workers compatible Hono API
-  - Ephemeral token brokerage for realtime STT sessions
-  - Idempotent sync endpoints with tombstone deletion propagation
-  - Hybrid lexical + vector search retrieval endpoint
-- **Object Storage**:
-  - Cloudflare R2 (S3-compatible) for encrypted audio chunk archiving with signed upload/download grants
-- **AI & ML Providers**:
-  - **Speech-to-Text (STT)**: ElevenLabs Scribe realtime WebSocket API (`wss://api.elevenlabs.io/...`), with provisional and committed transcript events
-  - **Live Copilot & Reasoning**: OpenRouter API (`https://openrouter.ai/api/v1/chat/completions`) for fast response generation and deep technical analysis
-  - **Summaries & Memory**: Cloud LLMs via OpenRouter / OpenAI
-- **Connected Context Sources**:
-  - Email (IMAP / Gmail API)
-  - Google Drive (Google Drive API v3)
-  - Slack (Slack Web API)
-  - GitHub (GitHub REST / GraphQL API v3/v4)
+- Swift 6 with SwiftUI, for macOS 15 and later. AppKit for the floating panel, menus and the global shortcut.
+- `AVAudioEngine` records the microphone. `ScreenCaptureKit` records the Mac's sound. Each is its own track.
+- `CryptoKit` (AES-GCM) encrypts audio before it is written. The keys are in the Keychain.
+- SQLite stores meetings, transcripts, summaries and facts. The database itself isn't encrypted.
+- Transcription: Apple's Speech framework, ElevenLabs (WebSocket) or OpenAI Whisper.
+- AI: OpenRouter, Anthropic, OpenAI, or any server that speaks the OpenAI format, such as Ollama.
+- Memory: Markdown files, Claude Code sessions, a ChatGPT export and a Honcho server.
+- No third-party Swift packages.
 
-## Tooling & Automation
-- `swift build`, `swift test`: Apple Swift Package Manager
-- `xcodebuild`: Xcode native build and app packaging
-- `npm` / `pnpm`: Backend package management and testing
-- Custom test harnesses & synthetic audio fixtures
+## The optional server (`backend/`)
+
+- TypeScript with Hono on Node, and PostgreSQL. Row-level security keeps spaces apart.
+- `POST /api/v1/sync` takes finished meetings, facts and deletions. Sending the same thing twice changes nothing, and
+  deleted items stay deleted.
+- `POST /api/v1/search` and `GET /api/v1/memory` read them. All three need `SIDEBRIEF_API_TOKEN`.
+- The server can read what is copied to it. Audio is never sent.
+- Licenses use Stripe Checkout with signed webhooks. Email goes through Resend or SMTP.
+- `npm test` runs the tests. The database tests run only when `TEST_DATABASE_URL` names an empty test database.
+
+## The website (`website/`)
+
+Plain HTML and CSS without scripts.

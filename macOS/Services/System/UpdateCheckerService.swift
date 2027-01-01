@@ -1,117 +1,95 @@
-import Foundation
 import AppKit
+import Foundation
 
+/// A version of Sidebrief that was published on GitHub.
+struct PublishedRelease: Decodable, Equatable, Sendable {
+    struct Asset: Decodable, Equatable, Sendable {
+        let name: String
+        let browser_download_url: String
+    }
+
+    let tag_name: String
+    let html_url: String
+    let body: String?
+    let assets: [Asset]
+
+    var version: String { tag_name.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")) }
+
+    /// The installer, or the page of the release when it has none. Only an address on GitHub counts.
+    var download: URL? {
+        let installer = assets.first { $0.name.lowercased().hasSuffix(".dmg") }?.browser_download_url
+        return [installer, html_url].compactMap { $0.flatMap { URL(string: $0) } }
+            .first { $0.scheme == "https" && $0.host() == "github.com" }
+    }
+}
+
+/// Looks for a newer version on GitHub. The request holds nothing about the user or their meetings.
 @MainActor
 public final class UpdateCheckerService: ObservableObject {
     public static let shared = UpdateCheckerService()
 
-    @Published public var isChecking: Bool = false
-    @Published public var updateAvailable: Bool = false
-    @Published public var latestVersion: String = ""
-    @Published public var currentVersion: String = "1.0.0"
-    @Published public var releaseNotes: String = ""
-    @Published public var downloadUrl: String = ""
-    @Published public var lastCheckedDate: Date? = nil
-    @Published public var statusMessage: String? = nil
-    @Published public var isPresentingUpdateSheet: Bool = false
+    @Published public private(set) var isChecking = false
+    @Published private(set) var newRelease: PublishedRelease?
+    @Published public private(set) var statusMessage: String?
+    @Published public var isPresentingUpdateSheet = false
 
-    private init() {
-        if let bundleVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String {
-            self.currentVersion = bundleVersion
-        }
-        self.lastCheckedDate = UserDefaults.standard.object(forKey: "last_update_check_date") as? Date
+    public let currentVersion: String
+    private let defaults: UserDefaults
+    private let session: URLSession
+    private static let lastCheck = "last_update_check_date"
+    private static let address = URL(string: "https://api.github.com/repos/KevinOBytes/sidebrief/releases/latest")!
+
+    init(currentVersion: String? = nil, defaults: UserDefaults = AppDataLocation.defaults, session: URLSession = .shared) {
+        self.currentVersion = currentVersion
+            ?? Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? SidebriefVersion.version
+        self.defaults = defaults
+        self.session = session
     }
 
-    /// Performs an update check against the backend endpoint.
+    /// Looks once a day at most, and only when the user left this on. Shows something only when there is a new version.
+    public func checkDaily(now: Date = Date()) async {
+        guard defaults.object(forKey: SettingsKey.checksForUpdates) as? Bool ?? true else { return }
+        if let last = defaults.object(forKey: Self.lastCheck) as? Date, now.timeIntervalSince(last) < 86_400 { return }
+        await checkForUpdates()
+    }
+
     public func checkForUpdates(userInitiated: Bool = false) async {
         guard !isChecking else { return }
-        self.isChecking = true
-        self.statusMessage = "Checking for updates..."
-
-        let serverUrl = resolveApiBaseUrl()
-        guard let url = URL(string: "\(serverUrl)/api/v1/updates/check?version=\(currentVersion)") else {
-            self.isChecking = false
-            self.statusMessage = "Invalid update server URL."
-            return
-        }
-
+        isChecking = true
+        defer { isChecking = false }
         do {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 8.0
-            let (data, response) = try await URLSession.shared.data(for: request)
-
-            guard let httpRes = response as? HTTPURLResponse, httpRes.statusCode == 200 else {
-                throw URLError(.badServerResponse)
-            }
-
-            guard let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-                throw URLError(.cannotParseResponse)
-            }
-
-            let hasUpdate = json["hasUpdate"] as? Bool ?? false
-            let remoteVersion = json["latestVersion"] as? String ?? ""
-            let notes = json["releaseNotes"] as? String ?? ""
-            let dlUrl = json["downloadUrl"] as? String ?? ""
-
-            self.latestVersion = remoteVersion
-            self.releaseNotes = notes
-            self.downloadUrl = dlUrl
-            self.updateAvailable = hasUpdate
-            self.lastCheckedDate = Date()
-            UserDefaults.standard.set(Date(), forKey: "last_update_check_date")
-
-            if hasUpdate {
-                self.statusMessage = "Update available: v\(remoteVersion)"
-                if userInitiated {
-                    self.isPresentingUpdateSheet = true
-                }
+            var request = URLRequest(url: Self.address, timeoutInterval: 10)
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            let (data, response) = try await session.data(for: request)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+            let release = try JSONDecoder().decode(PublishedRelease.self, from: data)
+            defaults.set(Date(), forKey: Self.lastCheck)
+            if Self.isVersion(release.version, greaterThan: currentVersion) {
+                newRelease = release
+                statusMessage = "Version \(release.version) is available."
+                if userInitiated { isPresentingUpdateSheet = true }
             } else {
-                self.statusMessage = "You're up to date (v\(currentVersion))."
+                newRelease = nil
+                statusMessage = "Sidebrief \(currentVersion) is the newest version."
             }
         } catch {
-            if userInitiated {
-                self.statusMessage = "Could not check for updates. Please try again later."
-            }
+            if userInitiated { statusMessage = "GitHub couldn't be reached. Try again later." }
         }
-
-        self.isChecking = false
     }
 
-    /// Triggers download of the latest release DMG.
     public func downloadUpdate() {
-        guard let url = URL(string: downloadUrl) else {
-            if let fallback = URL(string: "\(resolveApiBaseUrl())/downloads/Sidebrief.dmg") {
-                NSWorkspace.shared.open(fallback)
-            }
-            return
-        }
-        NSWorkspace.shared.open(url)
+        if let url = newRelease?.download { NSWorkspace.shared.open(url) }
     }
 
     nonisolated public static func isVersion(_ remote: String, greaterThan local: String) -> Bool {
-        let cleanRemote = remote.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-        let cleanLocal = local.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-
-        let rParts = cleanRemote.split(separator: ".").compactMap { Int($0) }
-        let lParts = cleanLocal.split(separator: ".").compactMap { Int($0) }
-
-        let count = max(rParts.count, lParts.count)
-        for i in 0..<count {
-            let r = i < rParts.count ? rParts[i] : 0
-            let l = i < lParts.count ? lParts[i] : 0
-            if r > l { return true }
-            if r < l { return false }
+        func parts(_ version: String) -> [Int] {
+            version.trimmingCharacters(in: CharacterSet(charactersIn: "vV ")).split(separator: ".").compactMap { Int($0) }
+        }
+        let (new, old) = (parts(remote), parts(local))
+        for index in 0..<max(new.count, old.count) {
+            let (a, b) = (index < new.count ? new[index] : 0, index < old.count ? old[index] : 0)
+            if a != b { return a > b }
         }
         return false
-    }
-
-    private func resolveApiBaseUrl() -> String {
-        if let custom = UserDefaults.standard.string(forKey: "backend_api_url"), !custom.isEmpty {
-            return custom
-        }
-        if let env = ProcessInfo.processInfo.environment["SIDEBRIEF_API_URL"], !env.isEmpty {
-            return env
-        }
-        return "http://localhost:3100"
     }
 }

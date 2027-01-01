@@ -33,13 +33,13 @@ export interface SendEmailOptions {
 }
 
 /**
- * Sends an email via Resend, SMTP, or development logger.
+ * Sends an email with Resend, or with SMTP if that fails. Throws if neither sent it.
  */
-export async function sendEmail(options: SendEmailOptions): Promise<{ success: boolean; id?: string; provider: string }> {
+export async function sendEmail(options: SendEmailOptions): Promise<void> {
   // 1. Try Resend if API key is present
   if (resendClient) {
     try {
-      const { data, error } = await resendClient.emails.send({
+      const { error } = await resendClient.emails.send({
         from: FROM_EMAIL,
         to: options.to,
         subject: options.subject,
@@ -50,7 +50,7 @@ export async function sendEmail(options: SendEmailOptions): Promise<{ success: b
       if (error) {
         console.warn('[Email] Resend error:', error);
       } else {
-        return { success: true, id: data?.id, provider: 'resend' };
+        return;
       }
     } catch (err) {
       console.warn('[Email] Resend send exception:', err);
@@ -60,32 +60,30 @@ export async function sendEmail(options: SendEmailOptions): Promise<{ success: b
   // 2. Try SMTP if credentials are present
   if (smtpTransporter) {
     try {
-      const info = await smtpTransporter.sendMail({
+      await smtpTransporter.sendMail({
         from: FROM_EMAIL,
         to: options.to,
         subject: options.subject,
         html: options.html,
         text: options.text,
       });
-      return { success: true, id: info.messageId, provider: 'smtp' };
+      return;
     } catch (err) {
       console.warn('[Email] SMTP send exception:', err);
     }
   }
 
-  // 3. Fallback / Sandbox logging
-  console.log(`[Email Mock Sent] From: ${FROM_EMAIL} To: ${options.to} Subject: "${options.subject}"`);
-  return { success: true, id: `mock-${Date.now()}`, provider: 'mock' };
+  throw new Error('No email was sent: neither Resend nor SMTP is set up and working.');
 }
 
 /**
- * Sends the customer their Sidebrief Lifetime License Key with 1-click activation link.
+ * Sends a customer their licence key.
  */
 export async function sendLicenseKeyEmail(
   toEmail: string,
   licenseKey: string,
   appUrl: string = 'https://sidebrief.app'
-): Promise<{ success: boolean; provider: string }> {
+): Promise<void> {
   const deepLink = `sidebrief://activate?key=${encodeURIComponent(licenseKey)}`;
   const downloadUrl = `${appUrl}/downloads/Sidebrief.dmg`;
 
@@ -110,8 +108,8 @@ export async function sendLicenseKeyEmail(
 <body>
   <div class="container">
     <div class="logo">Sidebrief</div>
-    <h1>Your Lifetime License is Ready</h1>
-    <p>Thank you for purchasing Sidebrief for macOS. Your license is valid for lifetime access on up to 3 personal Macs with all frontier models and free updates included.</p>
+    <h1>Your license is ready</h1>
+    <p>Thank you for purchasing Sidebrief for macOS. Your license key is below.</p>
 
     <div class="key-box">
       <div style="font-size: 11px; text-transform: uppercase; color: #64748b; margin-bottom: 4px; font-weight: 700;">Your License Key</div>
@@ -119,14 +117,14 @@ export async function sendLicenseKeyEmail(
     </div>
 
     <div style="text-align: center;">
-      <a href="${deepLink}" class="btn">⚡ Activate in Sidebrief</a>
+      <a href="${deepLink}" class="btn">Activate in Sidebrief</a>
     </div>
 
     <p><strong>Quick Setup Instructions:</strong></p>
     <ol>
       <li>Download <a href="${downloadUrl}" style="color: #818cf8;">Sidebrief.dmg</a> and drag Sidebrief to your Applications folder.</li>
       <li>Click the <strong>Activate in Sidebrief</strong> button above, or paste your key into <em>Settings &rarr; License</em>.</li>
-      <li>Grant ScreenCaptureKit and Microphone permissions when prompted.</li>
+      <li>Allow microphone and system audio access when macOS asks.</li>
     </ol>
 
     <div class="footer">
@@ -137,9 +135,9 @@ export async function sendLicenseKeyEmail(
 </html>
   `;
 
-  const text = `Your Sidebrief Lifetime License Key: ${licenseKey}\n\nActivate automatically: ${deepLink}\nDownload Sidebrief.dmg: ${downloadUrl}\n\nThank you for supporting Sidebrief!`;
+  const text = `Your Sidebrief license key: ${licenseKey}\n\nActivate automatically: ${deepLink}\nDownload Sidebrief.dmg: ${downloadUrl}\n\nThank you for supporting Sidebrief!`;
 
-  return sendEmail({
+  await sendEmail({
     to: toEmail,
     subject: 'Your Sidebrief for macOS License Key',
     html,

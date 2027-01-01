@@ -1,51 +1,38 @@
-import SwiftUI
 import AppKit
+import SwiftUI
 
-/// SpeakerColorPalette provides deterministic, accessible, visually distinct colors
-/// for meeting participants across Live Session, Past Meetings, and Exported Documents.
+/// Gives every speaker a color that stays the same on every screen and in exported documents.
 public enum SpeakerColorPalette {
     public struct SpeakerColorTheme: Sendable {
         public let name: String
-        public let primaryColor: Color
-        public let nsColor: NSColor
-        public let bgOpacity: Double
+        let readable: ReadableColor
     }
 
-    // 8 distinct, accessible, harmonious themes
-    private static let themes: [SpeakerColorTheme] = [
-        SpeakerColorTheme(name: "Blue", primaryColor: Color.blue, nsColor: .systemBlue, bgOpacity: 0.15),
-        SpeakerColorTheme(name: "Purple", primaryColor: Color.purple, nsColor: .systemPurple, bgOpacity: 0.15),
-        SpeakerColorTheme(name: "Teal", primaryColor: Color.teal, nsColor: .systemTeal, bgOpacity: 0.15),
-        SpeakerColorTheme(name: "Indigo", primaryColor: Color.indigo, nsColor: .systemIndigo, bgOpacity: 0.15),
-        SpeakerColorTheme(name: "Orange", primaryColor: Color.orange, nsColor: .systemOrange, bgOpacity: 0.15),
-        SpeakerColorTheme(name: "Green", primaryColor: Color.green, nsColor: .systemGreen, bgOpacity: 0.15),
-        SpeakerColorTheme(name: "Pink", primaryColor: Color.pink, nsColor: .systemPink, bgOpacity: 0.15),
-        SpeakerColorTheme(name: "Brown", primaryColor: Color.brown, nsColor: .systemBrown, bgOpacity: 0.15),
+    static let themes: [SpeakerColorTheme] = [
+        SpeakerColorTheme(name: "Blue", readable: ReadableColor(light: 0x0A5FD0, dark: 0x6CB0FF)),
+        SpeakerColorTheme(name: "Purple", readable: ReadableColor(light: 0x8A3AB9, dark: 0xCF96F0)),
+        SpeakerColorTheme(name: "Teal", readable: ReadableColor(light: 0x0A6A72, dark: 0x5AC8D0)),
+        SpeakerColorTheme(name: "Indigo", readable: ReadableColor(light: 0x4B48C4, dark: 0xA5A2FF)),
+        SpeakerColorTheme(name: "Orange", readable: ReadableColor(light: 0x954500, dark: 0xFFB050)),
+        SpeakerColorTheme(name: "Green", readable: ReadableColor(light: 0x1F7A34, dark: 0x5CD07A)),
+        SpeakerColorTheme(name: "Pink", readable: ReadableColor(light: 0xB81E55, dark: 0xFF85AC)),
+        SpeakerColorTheme(name: "Brown", readable: ReadableColor(light: 0x7D5A36, dark: 0xD0AC84))
     ]
 
-    /// Returns the deterministic color for a given speaker label
     public static func color(for speaker: String) -> Color {
-        theme(for: speaker).primaryColor
+        theme(for: speaker).readable.color
     }
 
-    /// Returns the NSColor equivalent for AppKit / PDF rendering
+    /// For documents on white paper.
     public static func nsColor(for speaker: String) -> NSColor {
-        theme(for: speaker).nsColor
+        theme(for: speaker).readable.onPaper
     }
 
-    /// Returns the full theme object
+    /// Blue is always the user. The others are chosen by name.
     public static func theme(for speaker: String) -> SpeakerColorTheme {
-        let trimmed = speaker.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed == "You" || trimmed.caseInsensitiveCompare("You") == .orderedSame {
-            return themes[0] // Blue for You
-        }
-
-        // Hash speaker name into deterministic index 1..7
-        var hash: UInt32 = 5381
-        for byte in trimmed.utf8 {
-            hash = ((hash << 5) &+ hash) &+ UInt32(byte)
-        }
-        let index = 1 + Int(hash % UInt32(themes.count - 1))
-        return themes[index]
+        let name = speaker.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.caseInsensitiveCompare("You") == .orderedSame { return themes[0] }
+        let hash = name.utf8.reduce(UInt32(5_381)) { ($0 << 5) &+ $0 &+ UInt32($1) }
+        return themes[1 + Int(hash % UInt32(themes.count - 1))]
     }
 }

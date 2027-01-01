@@ -6,6 +6,7 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
     public let id: String
     public var name: String
     public var description: String
+    /// How long recordings are kept, in days. 0 keeps them until the user deletes them. Transcripts always stay.
     public var retentionDays: Int
     public var allowedProviders: [String]
     public var customPrompt: String
@@ -16,7 +17,7 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
         id: String = UUID().uuidString,
         name: String,
         description: String = "",
-        retentionDays: Int = 365,
+        retentionDays: Int = 0,
         allowedProviders: [String] = ["elevenlabs", "openrouter", "openai"],
         customPrompt: String = "",
         createdAt: Date = Date(),
@@ -42,9 +43,8 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
             id: "space-work",
             name: "Work",
             description: "Primary workspace for work meetings, architecture, and team discussions",
-            retentionDays: 365,
-            allowedProviders: ["elevenlabs", "openrouter", "openai", "anthropic"],
-            customPrompt: "You are an executive and technical copilot for Work meetings. Provide crisp, high-conviction answers, structured takeaways, and actionable follow-ups."
+            allowedProviders: ["elevenlabs", "openrouter", "openai", "anthropic", "groq"],
+            customPrompt: "These are work meetings. Give short, direct answers in plain words, and name the next step when there is one."
         )
     ]
 }
@@ -225,8 +225,10 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Hashable {
     public let meetingId: String
     public let trackId: String
     public let providerSegmentId: String
-    public var speakerLabel: String // "You", "Remote Speaker", "Alice", etc.
+    public var speakerLabel: String // "You", "Speaker 1", "Alice", etc.
     public var text: String
+    /// The text in the user's own language, when live translation was on.
+    public var translation: String?
     public var startOffsetMs: Int64
     public var endOffsetMs: Int64
     public var isProvisional: Bool
@@ -241,6 +243,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Hashable {
         providerSegmentId: String = UUID().uuidString,
         speakerLabel: String,
         text: String,
+        translation: String? = nil,
         startOffsetMs: Int64,
         endOffsetMs: Int64,
         isProvisional: Bool = false,
@@ -254,6 +257,7 @@ public struct TranscriptSegment: Identifiable, Codable, Sendable, Hashable {
         self.providerSegmentId = providerSegmentId
         self.speakerLabel = speakerLabel
         self.text = text
+        self.translation = translation
         self.startOffsetMs = startOffsetMs
         self.endOffsetMs = endOffsetMs
         self.isProvisional = isProvisional
@@ -323,14 +327,19 @@ public enum TriggerReason: String, Codable, Sendable {
 public struct SuggestionAlternative: Identifiable, Codable, Sendable, Hashable {
     public let id: String
     public var label: String // "Direct answer", "Clarify", "Alternative", "Risk", etc.
-    public var text: String // 25-60 words
+    public var text: String
     public var rationale: String?
+    /// The text in the user's own language, when the meeting is held in another one and translation is on.
+    public var translation: String?
 
-    public init(id: String = UUID().uuidString, label: String, text: String, rationale: String? = nil) {
+    public init(
+        id: String = UUID().uuidString, label: String, text: String, rationale: String? = nil, translation: String? = nil
+    ) {
         self.id = id
         self.label = label
         self.text = text
         self.rationale = rationale
+        self.translation = translation
     }
 }
 
@@ -651,7 +660,7 @@ public struct MemoryFact: Identifiable, Codable, Sendable, Hashable {
 public struct EmailAccountConfig: Identifiable, Codable, Sendable, Hashable {
     public let id: String
     public var spaceId: String
-    public var accountName: String // e.g. "Work - Kevin", "Personal Fastmail", "Advisory Gmail"
+    public var accountName: String // e.g. "Work", "Personal Fastmail", "Advisory Gmail"
     public var emailAddress: String
     public var imapHost: String
     public var imapPort: Int
@@ -698,7 +707,7 @@ public struct EmailAccountConfig: Identifiable, Codable, Sendable, Hashable {
 
 public struct CustomVocabularyItem: Identifiable, Codable, Sendable, Hashable {
     public let id: String
-    public var spaceId: String? // nil for global, or space-specific e.g. "space-tkoresearch"
+    public var spaceId: String? // nil for global, or space-specific e.g. "space-research"
     public var phrase: String
     public var soundsLike: String?
     public var boost: Double
@@ -730,6 +739,8 @@ public struct TokenUsage: Codable, Sendable, Hashable {
     public var estimatedCostUSD: Double
     public var queryCount: Int
     public var audioDurationSeconds: Double
+    /// True when a model with an unknown price was used, so the real cost is higher.
+    public var isCostIncomplete = false
 
     public init(
         promptTokens: Int = 0,
@@ -752,9 +763,10 @@ public struct TokenUsage: Codable, Sendable, Hashable {
 
 public enum SyncStatus: Equatable, Sendable {
     case idle
-    case syncing(chunksRemaining: Int)
-    case synced
-    case offline(pendingCount: Int)
+    case syncing(remaining: Int)
+    case synced(Date)
+    /// Nothing is lost: what is waiting is sent again later.
+    case waiting(items: Int, reason: String)
 }
 
 // MARK: - Speaker Profile

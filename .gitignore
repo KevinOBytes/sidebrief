@@ -33,3 +33,6 @@ exports/
 .LSOverride
 Icon
 Thumbs.db
+
+# Local storage of older builds
+.storage/

@@ -80,7 +80,7 @@ Screen-share exclusion may be explored as a tested convenience later. Do not pro
 
 Start manually or open a suggested calendar meeting. Calendar integration is optional; ad-hoc use always works.
 
-Select context space: EQTY, TKOResearch, or Personal, with separate source connections and histories.
+Select context space: Work, Research, or Personal, with separate source connections and histories.
 
 Confirm microphone and system-audio scope with independent meters and a short test.
 
@@ -282,7 +282,7 @@ If a request times out, cancels, changes topic or crosses a pause/stop boundary,
 
 ### Context Isolation
 
-Create separate EQTY, TKOResearch and Personal spaces, even with one user. Every meeting, document, source token, embedding, generated memory and provider policy belongs to a space. The meeting’s active space is always visible. Cross-space retrieval is off by default and requires explicit selection of additional allowed spaces for that query/session.
+Create separate Work, Research and Personal spaces, even with one user. Every meeting, document, source token, embedding, generated memory and provider policy belongs to a space. The meeting’s active space is always visible. Cross-space retrieval is off by default and requires explicit selection of additional allowed spaces for that query/session.
 
 Permission to read a document is distinct from permission to send its contents to an AI provider or disclose them in a meeting. Capture audience and sensitivity metadata where known. Flag suggested responses that rely on private/internal sources in an external meeting. Ambiguous classification is visible; do not claim automatic classification guarantees safe disclosure.
 

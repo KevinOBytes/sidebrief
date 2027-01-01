@@ -1,262 +1,160 @@
 # Sidebrief
 
-Live context. Useful answers. Your meeting, remembered.
+Sidebrief is a native macOS app that helps you during a meeting. It records your microphone and the Mac's sound,
+writes down what is said, and suggests what you could say next. Afterwards it keeps the recording, the transcript and a
+summary.
 
-Sidebrief is a native macOS meeting copilot. It listens to your microphone and Mac system audio, transcribes the conversation, and helps you decide what to say while the meeting is still happening. It keeps the recording and meeting history, and brings relevant information from previous meetings, email, Google Drive, Slack, and GitHub into the conversation.
+It needs macOS 15 or later on a Mac with Apple silicon.
 
-Initially built for Kevin O’Connor’s personal use. Broader distribution is an option after the app proves useful. A web app can follow later.
+## Install it
 
-## Project status
+1. Download `Sidebrief.dmg` from the [latest release](https://github.com/KevinOBytes/sidebrief/releases/latest), open it
+   and drag Sidebrief to Applications.
+2. Open Sidebrief. The first time, macOS asks whether to open an app from the internet. Choose Open.
 
-**Production-Ready Baseline Implemented & Verified on macOS 26 / Apple Silicon.**
+You can also [build it yourself](#build-and-test).
 
-The core native macOS application, dual-audio capture pipeline, live streaming STT, LLM copilot engine, Neon PostgreSQL database, Cloudflare R2 audio storage, multiple email accounts support, editable/bootstrapped memory manager, and build/packaging scripts are fully implemented, verified, and passing 100% of automated tests.
+## What it does
 
-**Document** | **Purpose** |
---- | --- |
-AGENTS.md | Implementation instructions for coding agents and contributors |
-MEMORY.md | Durable decisions, verified milestones, test outcomes, and active state |
-STACK.md | Technology stack, frameworks, tools, and versions |
-docs/REQUIREMENTS.md | Detailed functional requirements, architecture, data model, and acceptance criteria |
-Sidebrief.entitlements | macOS App entitlements (microphone access, network client) |
+| | |
+| --- | --- |
+| **Record** | Two separate tracks: you, and the other people in the call. Saved every two seconds, always encrypted, with the key in your Keychain. |
+| **Transcribe** | Live, with Apple's speech recognition (free, no key), ElevenLabs Scribe, OpenAI Whisper or Groq Whisper. |
+| **Name speakers** | With ElevenLabs, the other people get their own labels as they talk. Click a label to name it. Apple and Whisper show everyone else as "Others". For people you choose, Sidebrief can suggest the name in later meetings. |
+| **Suggest** | A response when someone asks a question, about every ten seconds while people talk, or when you press Control-Option-Space in any app. You can change the shortcut, pause suggestions, or have them only when you ask. The floating panel opens with the recording and shows one short response; the rest is under More. |
+| **Answer** | Ask your own questions about a meeting, during it or any time later, or about all meetings in a space. Suggestions, questions and answers are kept with the meeting. |
+| **Know you** | Your role, work and current focus shape what is suggested. Settings, About you. Optional. |
+| **Translate** | Shows each sentence in your language under the original, also while it is being said, and what a suggested response means. |
+| **Remember** | Searches earlier meetings in the same space, Markdown notes, the AGENTS.md, CLAUDE.md and SOUL.md files of your projects, Hermes memory, Claude Code sessions and notes, a ChatGPT export, a Honcho server, GitHub repositories and Slack channels. |
+| **Summarize** | Overview, decisions, actions and open questions, each linked to the moment it was said. You can edit it, tick off actions and correct the transcript. |
+| **Export** | PDF, Markdown, plain text, SRT, JSON, and the recording as WAV. |
 
-## The experience
+A response appears as soon as it is written and its quotes are checked, and the alternatives follow. Each quote is compared
+with the transcript or the note it names. A quote that isn't there is left out, and an answer without a source is labelled
+as the model's own idea.
 
-- Start a meeting, choose its context space, and verify the microphone and system-audio meters. Sidebrief displays a live transcript and a floating assistant panel beside your meeting window.
-- The panel offers three ways to get help:
-- Automatic suggestions: frequent, context-aware responses, questions, objections, and relevant facts. The initial cadence is approximately 8–12 seconds during substantive discussion, with direct questions triggering assistance sooner.
-- Help me answer: a configurable global shortcut that prioritizes the question currently being discussed.
-- Chat: ask your own question, inspect a statement, or request a deeper explanation during or after the meeting.
-- Each suggestion can include a concise recommended response and two useful alternatives. Pin a response while reading it, expand the evidence, request a shorter version, or ask a follow-up. New suggestions must never steal focus or move a pinned card.
-- Afterward, review timestamp-linked audio, an editable transcript, a summary, decisions, commitments, and unresolved questions. Search prior meetings and connected sources without manually collecting everything into a prompt.
-## Installation
+When something fails, the meeting screen says what and why. Recording goes on without the network, without an API key and
+with only one of the two sources working.
 
-### Homebrew (Recommended)
+## Set it up
 
-Install Sidebrief with one command:
+1. Open the app. It asks for the microphone, for the Mac's sound (macOS calls this screen recording)
+   and for speech recognition. Reopen Sidebrief after you allow the Mac's sound.
+2. Choose a transcription service. Apple's needs no key, listens for one language at a time and can't tell the other
+   people apart. ElevenLabs can, and is better when people switch languages.
+3. Add an API key for suggestions, questions, translation and summaries. OpenRouter covers ChatGPT, Claude and Gemini with
+   one key. A local server with an OpenAI-compatible address, such as Ollama, also works.
+4. Open Memory and connect the sources you want, then try a search there. Nothing is connected for you, and each source works only in the spaces you
+   choose.
+
+Keys are kept in the Keychain. You can import them from a `.env` file in Settings.
+
+## What it costs
+
+Apple's transcription is free. ElevenLabs costs about $0.44 for an hour of meeting. Most of the rest is the automatic
+suggestions, because a new one is asked for about every ten seconds while people talk. You can choose a cheaper model for
+those alone in Settings, Assistant, or ask for them less often. A monthly limit in the same place stops what Sidebrief asks for by itself. Click the amount at the top of a meeting to see what it has
+cost and what an hour costs at that rate.
+
+## Spaces
+
+A space is a kind of meeting, such as work or private. Each one has its own instructions, vocabulary, people, facts, memory
+sources and allowed services. A meeting never searches the memory of another space.
+
+## What leaves your Mac
+
+- Audio goes to ElevenLabs, OpenAI or Groq when you choose one of them. Apple's recognition runs on your Mac when macOS supports
+  that for your language. Otherwise the audio goes to Apple.
+- The recent transcript, notes on the earlier part, the agenda, what you wrote in About you, and short memory passages that
+  match go to the AI service you choose. Passages can come from earlier meetings in the same space. Likely passwords and
+  keys are removed first. That removal catches common formats, not every secret.
+- Search words from the meeting go to your Honcho server when it is connected.
+- GitHub and Slack are only read. Sidebrief copies the repositories and channels you name into memory and searches them on
+  your Mac, so nothing said in a meeting goes to them.
+- When you first let Sidebrief recognize a voice, it downloads a model of 8 MB from Hugging Face. Voice profiles stay on this
+  Mac, encrypted, and are never copied to a server.
+- Once a day Sidebrief asks GitHub for the number of the newest version. You can turn this off in Settings, General.
+- Finished transcripts, summaries and saved facts go to your own Sidebrief server only when you enter its address and
+  access token in Settings. That server can read them. Recordings never leave your Mac this way.
+
+Tell people that you are recording. Many places require their consent.
+
+## How long things are kept
+
+Recordings take about 700 MB for an hour. They stay until you delete them, unless you choose a time for a space in Settings,
+Spaces. Then older recordings are deleted for good, and their transcripts and summaries stay.
+
+## Voice profiles
+
+In People, open a person and turn on "Recognize this voice in later meetings". Sidebrief makes a profile from recordings in
+which you gave that person their name. Later it suggests the name when a speaker sounds alike, and you decide. It needs
+ElevenLabs, because the other services don't tell speakers apart. A voice profile is biometric data, so ask the person first.
+Turning the switch off, or deleting the person, deletes the profile.
+
+The model is [WeSpeaker ResNet34](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM) by the WeSpeaker team and
+pyannote, converted to Core ML by [Fluid Inference](https://huggingface.co/FluidInference/speaker-diarization-coreml), under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Sidebrief uses one fixed version and checks its files.
+
+## Build and test
+
+You need Xcode or its command line tools, with Swift 6.
 
 ```bash
-brew install KevinOBytes/sidebrief/sidebrief
+swift build                  # compile
+swift test                   # run the tests; they use temporary data, never your own
+./scripts/package_app.sh     # create dist/Sidebrief.app
+./scripts/package_app.sh --install   # also replace the copy in /Applications
+./scripts/build_dmg.sh       # create the installer
 ```
 
-Or tap the repository first:
+To measure the slow paths with made-up data, run
+`SIDEBRIEF_BENCHMARK=1 swift test -c release -Xswiftc -enable-testing --filter Benchmarks` and look for the lines that start with `BENCH`.
+
+Use the packaged app to record. macOS gives permissions to an app, not to a program started from Terminal.
+
+The optional server in `backend/` is TypeScript with PostgreSQL. See [STACK.md](STACK.md).
+
+## Publish a release
+
+`./scripts/build_dmg.sh --release` signs the app and the installer, has Apple notarize both, and attaches the approval. It
+stops if a step fails. You need a paid Apple Developer account, and you set up the Mac once:
+
+1. In Xcode, open Settings, Accounts, and sign in. Under Manage Certificates, add a Developer ID Application certificate.
+   Only the Account Holder can do this.
+2. Create an app-specific password at [account.apple.com](https://account.apple.com), then save it in the Keychain. The
+   command asks for the password:
 
 ```bash
-brew tap KevinOBytes/sidebrief
-brew install --cask sidebrief
+xcrun notarytool store-credentials "sidebrief-notary" --apple-id "YOUR_APPLE_ID" --team-id "YOUR_TEAM_ID"
 ```
 
-### Direct Download
-
-Download the latest release directly from the [Official Website](https://sidebrief.tkoresearch.com) or [GitHub Releases](https://github.com/KevinOBytes/sidebrief/releases/latest):
-* **Direct DMG Download**: [Sidebrief.dmg (Latest)](https://sidebrief.tkoresearch.com/download)
-* **GitHub Release Mirror**: [GitHub Releases](https://github.com/KevinOBytes/sidebrief/releases/latest)
-
-## Core requirements
-
-### Capability
-
-- Intended behavior
-
-### Dual audio
-
-- Capture microphone and macOS system audio simultaneously on independent synchronized tracks
-
-### Recording reliability
-
-- Continue recording locally through network/provider outages; recover finalized chunks after a crash
-
-### Live transcription
-
-- Show provisional and finalized segments, timestamps, source track, and speaker labels where supported
-
-### Frequent assistance
-
-- Automatic suggestions, manual shortcut, and chat with meaningful alternatives
-
-### Evidence
-
-- Distinguish sourced facts, discussion-derived statements, inference, and missing information
-
-### Memory
-
-- Retrieve current and previous meetings plus relevant connected documents within permitted scope
-
-### Connectors
-
-- Email, Google Drive, Slack, and GitHub; read-only initially
-
-### Retention
-
-- Keep audio, transcripts, summaries, and assistant history until deletion or an explicit retention rule
-
-### Native UX
-
-- SwiftUI main window, AppKit floating panel, menu-bar controls, native settings and keyboard navigation
-
-### Portability
-
-- Export audio, Markdown, JSON, and SRT/VTT with timestamps and provenance
-
-### Context spaces
-
-- Separate professional and personal sources; cross-space retrieval requires explicit selection
-
-All requested connectors remain in scope. They follow the working capture/copilot loop in implementation order.
-
-### Architecture
-
-The Mac owns capture and the live session. Cloud services support transcription, inference, synchronized history, and retrieval. Recording never waits for Neon, object storage, or an AI provider.
-
-```mermaid
-flowchart TD
-  M["Microphone"] --> C["Mac capture service"]
-  S["System audio"] --> C
-  C --> L["Encrypted local archive"]
-  C --> T["Streaming transcription"]
-  T --> U["Session coordinator and assistant"]
-  U <--> B["Authenticated API"]
-  B --> A["AI providers"]
-  B <--> N["Neon: records and search"]
-  L --> R["Private R2 audio"]
-  X["Connected sources"] --> J["Sync and indexing"]
-  J --> N
-```
-
-## Layer
-
-- Proposed implementation
-
-### Native client
-
-- Swift, SwiftUI, AppKit, ScreenCaptureKit, AVFoundation
-
-### Local data
-
-- Encrypted SQLite, encrypted audio chunks, durable synchronization outbox
-
-### Structured cloud data
-
-- Neon PostgreSQL with full-text search and pgvector
-
-### Audio storage
-
-- Private Cloudflare R2; object manifests and access scope in Neon
-
-### Backend
-
-- TypeScript API on Cloudflare Workers; Queues for asynchronous jobs
-
-### First STT candidate
-
-- ElevenLabs realtime transcription, subject to latency and accuracy testing
-
-### First generation candidate
-
-- OpenRouter with separately configurable fast-answer and deeper-analysis models
-
-### Other provider targets
-
-- OpenAI and Cloudflare AI, using explicit capability-specific adapters
-
-### Authentication
-
-- OIDC with PKCE, system-browser sign-in, revocable device sessions
-
-Provider names describe proposed integrations, not implemented adapters. Model IDs, prices, and supported capabilities must be verified when implementation begins. Do not hardcode a vendor’s marketing claim as a service guarantee.
-
-Neon is the authoritative synchronized database. SQLite is the local working store and offline queue. Audio belongs in object storage, with a retained local copy until successful upload and according to the local cache policy.
-
-## Data boundaries
-
-- Microphone and system audio have independent capture controls and health indicators. Muting a meeting app does not necessarily stop Sidebrief from capturing the microphone.
-- System capture can contain other application audio. Application filtering must be tested; generic system capture does not guarantee browser-tab isolation.
-- Separate local and remote tracks do not identify individual remote speakers. Use anonymous labels until identity is supported or corrected.
-- Source access does not automatically authorize sharing its contents with meeting attendees or a particular AI provider.
-- Use restricted provider routing for sensitive spaces. Provider failure must not silently loosen the data policy.
-- API keys, database credentials, OAuth tokens, recordings, and real transcripts never belong in the repository.
-- Cloud search and inference process readable content. Do not market this design as end-to-end encrypted against the service operator.
-- The first release reads sources and drafts responses. It does not send emails, post Slack messages, change repositories, or speak for the user.
-
-## Verified Build, Test & Run Commands
-
-Sidebrief includes automated scripts verified on macOS 26 / Apple Silicon:
-
-### 1. Build Entire Stack (Native App + Backend)
-```bash
-./scripts/build.sh
-```
-Compiles the TypeScript backend (`npm run build` in `backend/`) and compiles the native Swift package in release mode (`swift build -c release`).
-
-### 2. Run Comprehensive Test Suite
-```bash
-./scripts/test.sh
-```
-Executes all 12 native Swift unit and integration tests (Audio capture pipelines, CryptoKit AES-GCM encryption roundtrips, Keychain storage, crash recovery with gap detection, STT adapters, and SQLite stores) in ~0.08s, followed by the backend integration test suite against live Neon PostgreSQL (Sync idempotency, hybrid lexical/pgvector search, storage upload grants, visible/editable memory CRUD, and multiple email accounts).
-
-### 3. Package Production macOS App Bundle
-```bash
-./scripts/package_app.sh
-```
-Builds `SidebriefApp` in release mode, generates the `Sidebrief.app` bundle in `dist/Sidebrief.app` with `Info.plist` (declaring `NSMicrophoneUsageDescription`), applies entitlements from `Sidebrief.entitlements`, and signs the bundle with ad-hoc codesigning.
-
-### 4. Run Backend API Server
-```bash
-cd backend
-npm run dev
-# Or production mode:
-npm start
-```
-Runs the Hono API server on `http://localhost:3000`.
-
-## Verified Repository Structure
-
-Path | Responsibility |
---- | --- |
-macOS/App | App entry, scenes, lifecycle |
-macOS/Features | Live session, history, search, settings, floating panel |
-macOS/Services/Audio | Capture, timing, conversion, encrypted chunk writing, playback |
-macOS/Services/Transcription | Provider interfaces and streaming adapters |
-macOS/Services/Assistance | Context assembly, scheduling, response lifecycle |
-macOS/Services/Sync | Durable outbox, upload, reconciliation, deletion |
-macOS/Models, macOS/Stores | Domain types and local persistence |
-backend/api | Auth, retrieval, provider brokerage, sync, media grants |
-backend/jobs | Connector sync, indexing, summaries, cleanup |
-backend/db | Schema, migrations, authorization policies |
-contracts | Versioned request, response, and event schemas |
-tests, fixtures | Focused behavior tests and approved synthetic recordings |
-scripts | Verified build, run, and validation scripts |
-
-## Delivery sequence
-
-1. Capture prototype: both audio tracks, meters, chunk recovery, playback, and device transitions.
-2. Live copilot: STT, automatic alternatives, shortcut, chat, evidence handling, cancellation.
-3. Persistent personal tool: Neon/R2 sync, history, retrieval, summaries, export, deletion.
-4. Connected memory: Drive/email, Slack, GitHub, source freshness and permission handling.
-5. Shareable build: signing, notarization, installation, updates, and second-user isolation.
-6. Optional expansion: web review, other platforms, local AI, team features.
-
-## Initial success targets
-
-Targets to measure, not existing benchmarks:
-
-- First useful manual answer within 3 seconds at p95 with prepared context.
-- Both audio tracks preserved during a 10-minute network outage.
-- No unexplained missing intervals in a controlled 60-minute recording.
-- No fabricated citation IDs or unsupported high-impact company claims in the curated evaluation set.
-- No unsolicited focus changes or displaced pinned responses.
-- No cross-space or cross-user retrieval in authorization tests.
-
-See docs/DESIGN.md for the complete test matrix and latency measurement definitions.
-
-## Technical references
-
-Apple: microphone and system audio with ScreenCaptureKit
-ElevenLabs: realtime client streaming
-OpenRouter: provider routing
-Cloudflare R2
-pgvector
-
-## Distribution and license
-
-Personal-use development first. No open-source license or redistribution grant is established by these documents. Choose licensing and distribution terms explicitly before publishing the project.
+## Where things are
+
+| Path | Contents |
+| --- | --- |
+| `macOS/App` | The app itself: windows, menus and the menu bar item |
+| `macOS/Features` | Screens |
+| `macOS/Services/Meeting` | `LiveMeeting`, which runs a meeting from start to finish |
+| `macOS/Services/Audio` | Recording, playback and export |
+| `macOS/Services/Transcription` | Apple, ElevenLabs and Whisper |
+| `macOS/Services/Assistance` | Suggestions, questions, translation and summaries |
+| `macOS/Services/Memory` | Notes, AI sessions, Honcho, GitHub and Slack |
+| `macOS/Stores` | The local database |
+| `docs/REQUIREMENTS.md` | What the product should become |
+
+## Report a problem
+
+Open an [issue](https://github.com/KevinOBytes/sidebrief/issues). For a security problem, follow [SECURITY.md](SECURITY.md)
+instead. Never attach a recording, a transcript or a key.
+
+## Not there yet
+
+- After a lost connection ElevenLabs can't say who is who, so a person can get a new number. Give both the same name, or let Sidebrief
+  recognize the voice.
+- On loudspeakers, repeated lines are left out by comparing words and time. Short ones can slip through. Headphones avoid it.
+- Email and Google Drive are not used in meetings.
+- Transcripts and summaries in the local database are not encrypted by Sidebrief. Use FileVault.
+
+## License
+
+Sidebrief is open source under the [MIT License](LICENSE).

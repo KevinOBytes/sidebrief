@@ -7,7 +7,7 @@ struct SidebriefBaselineTests {
     @Test("Version check")
     func testVersion() {
         #expect(SidebriefVersion.appName == "Sidebrief")
-        #expect(SidebriefVersion.version == "1.0.0")
+        #expect(SidebriefVersion.version == "1.1.0")
     }
 
     @Test("Calendar Meeting Event Time Calculations and Status Badge")

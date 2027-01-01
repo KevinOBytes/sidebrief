@@ -5,6 +5,8 @@ public final class WhisperTranscriptionAdapter: TranscriptionServiceProtocol, @u
     private let apiKey: String
     public let endpoint: String
     public let model: String
+    private let language: String?
+    private let vocabulary: [String]
     private let session = URLSession(configuration: .default)
 
     private let (stream, continuation) = AsyncStream.makeStream(of: TranscriptionEvent.self)
@@ -18,16 +20,27 @@ public final class WhisperTranscriptionAdapter: TranscriptionServiceProtocol, @u
         var segmentStartOffsetMs: Int64
         var latestOffsetMs: Int64
         var isProcessing: Bool
+        /// How long the newest audio has been quiet.
+        var quietSeconds = 0.0
     }
 
+    /// Louder than a silent line and quieter than speech.
+    private static let pauseRMS = 150.0
+
     private var trackStates: [String: TrackState] = [:]
+    /// Tracks whose latest piece couldn't be transcribed.
+    private var failedTracks: Set<String> = []
     private let queue = DispatchQueue(label: "com.sidebrief.stt.whisper", qos: .userInitiated)
 
     public init(
         apiKey: String,
         endpoint: String? = nil,
-        model: String? = nil
+        model: String? = nil,
+        language: String? = nil,
+        vocabulary: [String] = []
     ) {
+        self.language = language
+        self.vocabulary = vocabulary
         let cleanKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
         self.apiKey = cleanKey
         if let customEndpoint = endpoint, !customEndpoint.isEmpty {
@@ -69,10 +82,13 @@ public final class WhisperTranscriptionAdapter: TranscriptionServiceProtocol, @u
             state.sampleCountAccumulated += sampleCount
             state.latestOffsetMs = offsetMs
 
-            // Buffer 2.0s for Groq (sub-200ms inference) or 3.0s for standard OpenAI Whisper
-            let secondsThreshold = self.endpoint.contains("groq.com") ? 2.0 : 3.0
-            let thresholdSamples = Int(state.track.sampleRate * secondsThreshold)
-            if state.sampleCountAccumulated >= thresholdSamples && !state.isProcessing {
+            // Cut where someone pauses, so that words stay whole, but don't let the text wait for longer than ten seconds.
+            let seconds = Double(state.sampleCountAccumulated) / state.track.sampleRate
+            let shortest = self.endpoint.contains("groq.com") ? 2.0 : 3.0
+            state.quietSeconds = PCM16.rms(pcmData) < Self.pauseRMS
+                ? state.quietSeconds + Double(sampleCount) / state.track.sampleRate : 0
+            let isPause = state.quietSeconds >= 0.3
+            if (seconds >= shortest && isPause) || seconds >= 10, !state.isProcessing {
                 state.isProcessing = true
                 let chunkData = state.pcmBuffer
                 let startMs = state.segmentStartOffsetMs
@@ -141,35 +157,14 @@ public final class WhisperTranscriptionAdapter: TranscriptionServiceProtocol, @u
 
         let wavData = Self.createWavData(fromPCM16: pcmData, sampleRate: Int(track.sampleRate), channels: track.channelCount)
 
-        guard let url = URL(string: endpoint) else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
-
-        let boundary = "Boundary-\(UUID().uuidString)"
-        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
-
-        var body = Data()
-        // model param
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"model\"\r\n\r\n".data(using: .utf8)!)
-        body.append("\(model)\r\n".data(using: .utf8)!)
-
-        // file param
-        body.append("--\(boundary)\r\n".data(using: .utf8)!)
-        body.append("Content-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n".data(using: .utf8)!)
-        body.append("Content-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
-        body.append(wavData)
-        body.append("\r\n".data(using: .utf8)!)
-
-        body.append("--\(boundary)--\r\n".data(using: .utf8)!)
-        request.httpBody = body
+        guard let request = request(wav: wavData) else { return }
 
         do {
-            let (data, response) = try await session.data(for: request)
+            let (data, response) = try await send(request)
             guard let httpResponse = response as? HTTPURLResponse else { return }
             guard (200...299).contains(httpResponse.statusCode) else {
                 let errBody = String(data: data, encoding: .utf8) ?? "HTTP \(httpResponse.statusCode)"
+                _ = queue.sync { failedTracks.insert(track.id) }
                 continuation.yield(.error(trackId: track.id, message: "Whisper STT error (\(httpResponse.statusCode)): \(errBody)"))
                 return
             }
@@ -182,29 +177,70 @@ public final class WhisperTranscriptionAdapter: TranscriptionServiceProtocol, @u
             let cleanText = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleanText.isEmpty else { return }
 
-            let isMic = (track.sourceType == .microphone)
-            let speaker = SpeakerDiarizationService.shared.attributeSpeaker(
-                meetingId: meetingId,
-                isMic: isMic,
-                pcmData: pcmData,
-                sampleRate: track.sampleRate
-            )
             let segId = UUID().uuidString
             let segment = TranscriptSegment(
                 id: segId,
                 meetingId: meetingId,
                 trackId: track.id,
                 providerSegmentId: segId,
-                speakerLabel: speaker,
+                speakerLabel: track.sourceType == .microphone ? SpeakerLabel.user : SpeakerLabel.others,
                 text: cleanText,
                 startOffsetMs: startMs,
                 endOffsetMs: endMs,
                 isProvisional: false
             )
+            if queue.sync(execute: { failedTracks.remove(track.id) }) != nil { continuation.yield(.started(trackId: track.id)) }
             continuation.yield(.committed(segment: segment))
         } catch {
+            _ = queue.sync { failedTracks.insert(track.id) }
             continuation.yield(.error(trackId: track.id, message: error.localizedDescription))
         }
+    }
+
+    /// One upload, with the spoken language and the words to get right when the user gave them.
+    func request(wav: Data) -> URLRequest? {
+        guard let url = URL(string: endpoint) else { return nil }
+        let boundary = "Boundary-\(UUID().uuidString)"
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.setValue("Bearer \(apiKey)", forHTTPHeaderField: "Authorization")
+        request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+
+        var fields = [("model", model)]
+        if let language { fields.append(("language", language)) }
+        if let prompt = Self.prompt(for: vocabulary) { fields.append(("prompt", prompt)) }
+        var body = Data()
+        for (name, value) in fields {
+            body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(name)\"\r\n\r\n\(value)\r\n".utf8))
+        }
+        body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"audio.wav\"\r\n".utf8))
+        body.append(Data("Content-Type: audio/wav\r\n\r\n".utf8))
+        body.append(wav)
+        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        request.httpBody = body
+        return request
+    }
+
+    /// Whisper reads only about the last 220 tokens of its prompt, so the list ends before that. The first words count most.
+    static func prompt(for vocabulary: [String]) -> String? {
+        var words = ""
+        for word in vocabulary.map({ $0.components(separatedBy: .newlines).joined(separator: " ") }) where !word.isEmpty {
+            guard words.count + word.count < 500 else { break }
+            words += (words.isEmpty ? "" : ", ") + word
+        }
+        return words.isEmpty ? nil : words + "."
+    }
+
+    /// Tries again after a short wait, because a piece of audio that isn't sent is missing from the transcript.
+    private func send(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        for attempt in 1...2 {
+            if let (data, response) = try? await session.data(for: request) {
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                if status != 429, status < 500 { return (data, response) }
+            }
+            try await Task.sleep(for: .seconds(attempt))
+        }
+        return try await session.data(for: request)
     }
 
     /// Wraps raw 16-bit PCM samples in a standard 44-byte RIFF WAV header
