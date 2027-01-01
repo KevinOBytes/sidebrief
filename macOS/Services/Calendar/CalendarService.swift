@@ -84,6 +84,9 @@ public final class CalendarService: ObservableObject, @unchecked Sendable {
     @Published public private(set) var nextMeeting: CalendarMeetingEvent? = nil
     @Published public private(set) var hasCalendarAccess: Bool = false
 
+    /// macOS asks only once. After a no, only System Settings can change the answer.
+    public var wasRefused: Bool { [.denied, .restricted, .writeOnly].contains(EKEventStore.authorizationStatus(for: .event)) }
+
     private var refreshTimer: Timer?
 
     private init() {

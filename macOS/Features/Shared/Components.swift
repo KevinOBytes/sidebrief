@@ -164,7 +164,7 @@ struct NameSpeakerView: View {
 
     var body: some View {
         Form {
-            TextField("Name", text: $name, prompt: Text(label))
+            TextField("Name", text: $name, prompt: .hint(label))
                 .onSubmit(save)
             if !knownNames.isEmpty {
                 Picker("People you know", selection: $name) {

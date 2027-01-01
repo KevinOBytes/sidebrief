@@ -47,17 +47,8 @@ extension MeetingExportService {
 
     static func markdown(meeting: Meeting, segments: [TranscriptSegment], summary: MeetingSummary?) -> String {
         var parts = ["# \(meeting.title)", (meeting.actualStartTime ?? meeting.createdAt).formatted(date: .long, time: .shortened)]
-        func list(_ title: String, _ items: [String]) {
-            if !items.isEmpty { parts.append("## \(title)\n\n" + items.map { "- \($0)" }.joined(separator: "\n")) }
-        }
-        if let summary {
-            parts.append("## Summary\n\n\(summary.overview)")
-            list("Key points", summary.keyPoints)
-            list("Decisions", summary.decisions.map { "\($0.title) (\($0.status))" + ($0.rationale.isEmpty ? "" : ": \($0.rationale)") })
-            list("Actions", summary.actionItems.map { action in
-                ([action.task] + [action.assignee, action.dueDate.map { "due \($0)" }].compactMap { $0 }).joined(separator: ", ")
-            })
-            list("Open questions", summary.unresolvedQuestions)
+        for section in summary.map({ sections(of: $0, checkboxes: true) }) ?? [] {
+            parts.append("## \(section.title)\n\n" + section.lines.map { section.isList ? "- \($0)" : $0 }.joined(separator: "\n"))
         }
         parts.append("## Transcript\n\n" + segments.map { segment in
             "**\(segment.speakerLabel)** \(segment.text)" + (segment.translation.map { "\n\n> \($0)" } ?? "")

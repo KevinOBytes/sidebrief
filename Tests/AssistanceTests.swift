@@ -143,13 +143,45 @@ struct AssistanceTests {
         #expect(AssistanceCoordinator.isSubstantiveSpeech("Let's benchmark the pcm ring buffer.") == true)
     }
 
-    @Test("Launch At Login Manager Safe Fallback")
-    func testLaunchAtLoginManagerSafeFallback() {
+    @Test("Tests don't register a login item")
+    @MainActor
+    func launchAtLogin() {
         let manager = LaunchAtLoginManager.shared
         manager.setEnabled(true)
-        #expect(UserDefaults.standard.bool(forKey: "launch_at_login_fallback") == true || manager.isEnabled == true)
+        #expect(manager.isEnabled && manager.problem == nil)
         manager.setEnabled(false)
-        #expect(UserDefaults.standard.bool(forKey: "launch_at_login_fallback") == false || manager.isEnabled == false)
+        #expect(!manager.isEnabled)
+    }
+
+    @Test("Whisper gets the spoken language and the vocabulary")
+    func whisperRequest() throws {
+        let adapter = WhisperTranscriptionAdapter(apiKey: "sk-test", language: "de", vocabulary: ["Sidebrief", "Honcho"])
+        let body = String(decoding: try #require(adapter.request(wav: Data("audio".utf8))?.httpBody), as: UTF8.self)
+        #expect(body.contains("name=\"language\"\r\n\r\nde\r\n"))
+        #expect(body.contains("name=\"prompt\"\r\n\r\nSidebrief, Honcho.\r\n"))
+        #expect(body.contains("audio\r\n--"))
+
+        let plain = String(decoding: try #require(WhisperTranscriptionAdapter(apiKey: "sk-test").request(wav: Data())?.httpBody), as: UTF8.self)
+        #expect(!plain.contains("name=\"language\"") && !plain.contains("name=\"prompt\""))
+        #expect(WhisperTranscriptionAdapter.prompt(for: Array(repeating: "vocabulary", count: 500))!.count < 510)
+    }
+
+    @Test("Audio goes to the service that the settings name")
+    @MainActor
+    func groqIsItsOwnChoice() {
+        let credentials = CredentialStore(storage: InMemorySecretStorage(), legacyDefaults: nil)
+        credentials.set("gsk_test", for: .openAI)
+        credentials.set("gsk_test", for: .groq)
+        var settings = AppSettings(defaults: UserDefaults(suiteName: "groq-\(UUID().uuidString)")!)
+        let store = LocalDatabaseStore(databaseURL: FileManager.default.temporaryDirectory.appendingPathComponent("groq-\(UUID().uuidString).sqlite"))
+        func setup(_ allowed: [String]) -> MeetingSetup {
+            .current(space: ContextSpace(id: "space-groq", name: "Test", allowedProviders: allowed), settings: settings, credentials: credentials, store: store)
+        }
+        settings.transcription = .whisper
+        #expect(setup(["openai", "groq"]).transcriber is AppleSpeechTranscriptionAdapter)
+        settings.transcription = .groq
+        #expect(setup(["openai"]).transcriber is AppleSpeechTranscriptionAdapter)
+        #expect((setup(["groq"]).transcriber as? WhisperTranscriptionAdapter)?.endpoint.contains("api.groq.com") == true)
     }
 
     @Test("Onboarding Configuration and Space Prompt Seeding")

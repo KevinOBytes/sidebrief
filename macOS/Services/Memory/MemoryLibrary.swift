@@ -5,12 +5,14 @@ public struct MemoryConnection: Identifiable, Codable, Sendable, Hashable {
     public let id: String
     public var kind: MemorySourceKind
     public var name: String
-    /// A file or folder path, or the service address for Honcho.
+    /// A file or folder path, the service address for Honcho, the repositories for GitHub, or the channels for Slack.
     public var location: String
     /// Empty means no space may use it, so a new connection shares nothing until the user picks one.
     public var spaceIds: Set<String>
     public var honchoWorkspace: String
     public var honchoPeer: String
+    /// Optional, because connections saved by earlier versions don't have it.
+    public var includesSubfolders: Bool?
 
     public init(
         id: String = UUID().uuidString,
@@ -19,7 +21,8 @@ public struct MemoryConnection: Identifiable, Codable, Sendable, Hashable {
         location: String,
         spaceIds: Set<String> = [],
         honchoWorkspace: String = "",
-        honchoPeer: String = ""
+        honchoPeer: String = "",
+        includesSubfolders: Bool? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -28,21 +31,29 @@ public struct MemoryConnection: Identifiable, Codable, Sendable, Hashable {
         self.spaceIds = spaceIds
         self.honchoWorkspace = honchoWorkspace
         self.honchoPeer = honchoPeer
+        self.includesSubfolders = includesSubfolders
     }
 
     /// Sources that exist in their usual places. They are offered to the user, never turned on.
     public static func detected(
         home: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> [MemoryConnection] {
-        let candidates: [(MemorySourceKind, String, String)] = [
-            (.notes, "Hermes memory", ".hermes/memories"),
-            (.notes, "Hermes SOUL.md", ".hermes/SOUL.md"),
-            (.claudeSessions, "Claude sessions", ".claude/projects")
-        ]
-        return candidates.compactMap { kind, name, path in
-            let url = home.appendingPathComponent(path)
+        let candidates: [(id: String, kind: MemorySourceKind, name: String, path: String)] = [
+            (".hermes/memories", .notes, "Hermes memory", ".hermes/memories"),
+            (".hermes/SOUL.md", .notes, "Hermes SOUL.md", ".hermes/SOUL.md"),
+            (".claude/projects", .claudeSessions, "Claude sessions", ".claude/projects"),
+            ("claude-memory", .notes, "Claude memory files", ".claude/projects"),
+            ("claude-instructions", .notes, "CLAUDE.md for all projects", ".claude/CLAUDE.md"),
+            ("codex-instructions", .notes, "Codex AGENTS.md", ".codex/AGENTS.md")
+        ] + ["AGENTS.md", "MEMORY.md", "SOUL.md", "SOULS.md"].map { ("home-\($0)", .notes, "\($0) in your home folder", $0) }
+            + ["Projects", "Developer", "Code", "src", "repos"].map { ("projects-\($0)", .agentFiles, "Agent files in \($0)", $0) }
+        return candidates.compactMap { candidate in
+            let url = home.appendingPathComponent(candidate.path)
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-            return MemoryConnection(id: "detected-\(path)", kind: kind, name: name, location: url.path)
+            return MemoryConnection(
+                id: "detected-\(candidate.id)", kind: candidate.kind, name: candidate.name, location: url.path,
+                includesSubfolders: candidate.id == "claude-memory" ? true : nil
+            )
         }
     }
 }
@@ -60,6 +71,13 @@ public struct MemorySearchResult: Sendable {
     public var failures: [String: String]
 }
 
+/// The keys for the services that need one. They stay out of the connections, which are saved as plain settings.
+public struct MemoryTokens: Sendable, Equatable {
+    var honcho = ""
+    var gitHub = ""
+    var slack = ""
+}
+
 /// Searches every memory source that the meeting's space may use.
 public actor MemoryLibrary {
     private var connections: [MemoryConnection] = []
@@ -67,13 +85,19 @@ public actor MemoryLibrary {
     private var loaded: [Source: LoadedSource] = [:]
     private var isLoading = false
     private var honchoToken: String?
+    /// When each service was read, because their content is copied again only after a while.
+    private var copied: [Source: (index: PassageIndex, at: Date, token: String)] = [:]
+    private let session: URLSession
+    static let copyAge: TimeInterval = 600
     private var generation = 0
 
     private struct Source: Hashable {
         let kind: MemorySourceKind
         let location: String
+        let includesSubfolders: Bool
 
         init(_ connection: MemoryConnection) {
+            includesSubfolders = connection.includesSubfolders == true
             kind = connection.kind
             location = connection.location
         }
@@ -90,26 +114,52 @@ public actor MemoryLibrary {
         let index: PassageIndex
     }
 
-    public init() {}
+    public init(session: URLSession = .shared) { self.session = session }
+
+    @discardableResult
+    func refresh(_ connections: [MemoryConnection], honchoToken: String?) async -> [String: MemoryConnectionStatus] {
+        await refresh(connections, tokens: MemoryTokens(honcho: honchoToken ?? ""))
+    }
 
     /// Loads what changed in the local sources. Call it when connections change and when a meeting starts.
     @discardableResult
     public func refresh(
         _ connections: [MemoryConnection],
-        honchoToken: String?
+        tokens: MemoryTokens,
+        now: Date = Date()
     ) async -> [String: MemoryConnectionStatus] {
         generation += 1
         let current = generation
         // Connections and their spaces apply at once, so a removed source stops being searched now.
         self.connections = connections
-        self.honchoToken = honchoToken
+        honchoToken = tokens.honcho
         let sources = Set(connections.map(Source.init))
         loaded = loaded.filter { sources.contains($0.key) }
+        copied = copied.filter { sources.contains($0.key) }
         isLoading = true
         defer { if current == generation { isLoading = false } }
 
         var statuses: [String: MemoryConnectionStatus] = [:]
         for connection in connections {
+            if let (service, token) = remoteSource(for: connection, tokens: tokens) {
+                let key = Source(connection)
+                do {
+                    if let old = copied[key], old.token == token, now.timeIntervalSince(old.at) < Self.copyAge {
+                        statuses[connection.id] = .ready(passages: old.index.count)
+                        continue
+                    }
+                    let index = PassageIndex(try await service.passages().map(Self.cleaned))
+                    guard current == generation else { return statuses }
+                    copied[key] = (index, now, token)
+                    statuses[connection.id] = .ready(passages: index.count)
+                } catch {
+                    guard current == generation else { return statuses }
+                    // What was refused must not be found any more. A lost connection leaves the last copy in place.
+                    if error is MemorySourceError { copied[key] = nil }
+                    statuses[connection.id] = .failed(error.localizedDescription)
+                }
+                continue
+            }
             guard let source = Self.localSource(for: connection) else {
                 statuses[connection.id] = .live
                 continue
@@ -138,7 +188,7 @@ public actor MemoryLibrary {
         var failures: [String: String] = [:]
 
         for (position, connection) in allowed.enumerated() where connection.kind != .honcho {
-            if let index = loaded[Source(connection)]?.index {
+            if let index = loaded[Source(connection)]?.index ?? copied[Source(connection)]?.index {
                 ranked[position] = index.search(query, limit: limit)
             } else {
                 failures[connection.id] = isLoading ? "Still being read." : "This source hasn't loaded."
@@ -236,13 +286,27 @@ public actor MemoryLibrary {
         return passage
     }
 
+    private func remoteSource(for connection: MemoryConnection, tokens: MemoryTokens) -> (any RemoteMemorySource, String)? {
+        switch connection.kind {
+        case .gitHub:
+            let source = GitHubMemorySource(repositories: GitHubMemorySource.names(in: connection.location), token: tokens.gitHub, session: session)
+            return (source, tokens.gitHub)
+        case .slack:
+            let source = SlackMemorySource(channels: SlackMemorySource.names(in: connection.location), token: tokens.slack, session: session)
+            return (source, tokens.slack)
+        default: return nil
+        }
+    }
+
     private static func localSource(for connection: MemoryConnection) -> (any LocalMemorySource)? {
         let url = URL(fileURLWithPath: (connection.location as NSString).expandingTildeInPath)
         switch connection.kind {
-        case .notes: return NotesMemorySource(location: url)
+        case .notes: return NotesMemorySource(location: url, includesSubfolders: connection.includesSubfolders == true)
+        case .agentFiles:
+            return NotesMemorySource(location: url, includesSubfolders: true, names: NotesMemorySource.agentFileNames)
         case .claudeSessions: return ClaudeSessionsMemorySource(location: url)
         case .chatGPTExport: return ChatGPTExportMemorySource(location: url)
-        case .honcho, .facts, .meetings: return nil
+        case .honcho, .gitHub, .slack, .facts, .meetings: return nil
         }
     }
 }

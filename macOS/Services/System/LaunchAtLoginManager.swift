@@ -1,52 +1,39 @@
 import Foundation
 import ServiceManagement
 
-public final class LaunchAtLoginManager: ObservableObject, @unchecked Sendable {
+/// Opens Sidebrief when the user logs in. The switch always shows what macOS really does.
+@MainActor
+public final class LaunchAtLoginManager: ObservableObject {
     public static let shared = LaunchAtLoginManager()
 
-    @Published public var isEnabled: Bool = false
+    @Published public private(set) var isEnabled = false
+    /// Why the switch isn't where the user put it, or nil.
+    @Published public private(set) var problem: String?
+    /// macOS lets the user turn login items off in System Settings, and then only they can turn them on again.
+    @Published public private(set) var needsApproval = false
 
-    private init() {
-        refreshStatus()
-    }
+    private init() { refresh() }
 
-    public func refreshStatus() {
-        if #available(macOS 13.0, *) {
-            let status = SMAppService.mainApp.status
-            if status == .enabled {
-                self.isEnabled = true
-            } else {
-                self.isEnabled = UserDefaults.standard.bool(forKey: "launch_at_login_fallback")
-            }
-        } else {
-            self.isEnabled = UserDefaults.standard.bool(forKey: "launch_at_login_fallback")
-        }
+    public func refresh() {
+        guard AppDataLocation.isLive else { return }
+        let status = SMAppService.mainApp.status
+        isEnabled = status == .enabled
+        needsApproval = status == .requiresApproval
+        problem = needsApproval ? "macOS has turned this off. Allow Sidebrief in System Settings, General, Login Items." : nil
     }
 
     public func setEnabled(_ enable: Bool) {
-        UserDefaults.standard.set(enable, forKey: "launch_at_login_fallback")
-        guard AppDataLocation.isLive else {
-            self.isEnabled = enable
-            return
+        // Tests and previews must not register themselves as a login item.
+        guard AppDataLocation.isLive else { return isEnabled = enable }
+        var failure: String?
+        do {
+            if enable { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+        } catch {
+            failure = "macOS didn't accept the change. \(error.localizedDescription)"
         }
-        if #available(macOS 13.0, *) {
-            do {
-                if enable {
-                    if SMAppService.mainApp.status != .enabled {
-                        try SMAppService.mainApp.register()
-                    }
-                } else {
-                    if SMAppService.mainApp.status == .enabled {
-                        try SMAppService.mainApp.unregister()
-                    }
-                }
-            } catch {
-                // Graceful fallback in non-bundled development/testing environments
-            }
-            let status = SMAppService.mainApp.status
-            self.isEnabled = (status == .enabled) || enable
-        } else {
-            self.isEnabled = enable
-        }
+        refresh()
+        if !needsApproval, isEnabled != enable { problem = failure ?? "macOS didn't accept the change." }
     }
+
+    public func openSystemSettings() { SMAppService.openSystemSettingsLoginItems() }
 }

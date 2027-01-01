@@ -21,16 +21,26 @@ struct MeetingDetailView: View {
     @State private var chat: [ChatMessage] = []
     @State private var speaker: SpeakerToName?
     @State private var asksToDelete = false
+    @State private var asksToDeleteRecording = false
     @State private var error: String?
     @State private var isExporting = false
     @State private var isFinding = false
+    @State private var corrected: TranscriptSegment?
+    @State private var isEditing = false
+    @State private var asksToRewrite = false
+    @State private var question = ""
     @StateObject private var player = RecordingPlayer()
 
     private var isRunning: Bool { live.isActive && live.meeting?.id == meeting.id }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.padding(.horizontal, 24).padding(.vertical, 16)
+            VStack(alignment: .leading, spacing: 4) {
+                header
+                Text(details).font(.callout).foregroundStyle(.quiet)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 16)
             if !chunks.isEmpty {
                 PlayerBar(player: player).padding(.horizontal, 24).padding(.bottom, 12)
             }
@@ -50,23 +60,43 @@ struct MeetingDetailView: View {
                 knownNames: model.store.getSpeakerProfiles(spaceId: meeting.spaceId).map(\.name)
             ) { rename(speaker.label, to: $0) }
         }
+        .sheet(item: $corrected) { segment in
+            CorrectLineView(segment: segment, speakers: speakers(for: segment)) { text, speaker in
+                model.store.correctSegment(segment, text: text, speaker: speaker)
+                load()
+            }
+        }
+        .sheet(isPresented: $isEditing) {
+            if let summary { SummaryEditor(summary: summary, onSave: save) }
+        }
+        .confirmationDialog("Write the summary again?", isPresented: $asksToRewrite) {
+            Button("Write it again") { model.summarize(meeting) }
+        } message: {
+            Text("The new summary takes the place of this one, with your changes and the actions you ticked off.")
+        }
         .confirmationDialog("Delete \(meeting.title)?", isPresented: $asksToDelete) {
             Button("Delete meeting and recording", role: .destructive) { model.deleteMeeting(meeting) }
         } message: {
             Text("This can't be undone.")
         }
+        .confirmationDialog("Delete the recording of \(meeting.title)?", isPresented: $asksToDeleteRecording) {
+            Button("Delete recording", role: .destructive) {
+                player.stop()
+                model.deleteRecording(of: meeting)
+                load()
+            }
+        } message: {
+            Text("The transcript and the summary stay. This can't be undone.")
+        }
         .errorAlert("That didn't work", message: $error)
     }
 
     private var header: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: 4) {
-                TextField("Title", text: $title)
-                    .textFieldStyle(.plain)
-                    .font(.title2.bold())
-                    .onSubmit { model.renameMeeting(meeting.id, to: title) }
-                Text(details).font(.callout).foregroundStyle(.quiet)
-            }
+        HStack(alignment: .center, spacing: 12) {
+            TextField("Title", text: $title)
+                .textFieldStyle(.plain)
+                .font(.title2.bold())
+                .onSubmit { model.renameMeeting(meeting.id, to: title) }
             Spacer()
             Picker("View", selection: $tab) {
                 Text("Summary").tag(Tab.summary)
@@ -92,8 +122,12 @@ struct MeetingDetailView: View {
                 Button("Recording (WAV, not encrypted)", action: exportRecording).disabled(chunks.isEmpty)
             }
             .fixedSize()
-            Button("Delete", systemImage: "trash", role: .destructive) { asksToDelete = true }
+            Menu("Delete", systemImage: "trash") {
+                Button("Delete the recording only") { asksToDeleteRecording = true }.disabled(chunks.isEmpty)
+                Button("Delete the meeting", role: .destructive) { asksToDelete = true }
+            }
                 .labelStyle(.iconOnly)
+                .fixedSize()
                 .disabled(isRunning)
                 .help(isRunning ? "Stop the meeting first" : "Delete this meeting")
         }
@@ -125,9 +159,12 @@ struct MeetingDetailView: View {
                     Button("Write a summary") { model.summarize(meeting) }.buttonStyle(MainActionStyle())
                 }
                 if let summary {
-                    SummarySections(summary: summary, onPlay: play)
+                    SummarySections(summary: summary, onPlay: play, onTick: tick)
                     if !model.summarizing.contains(meeting.id), !isRunning {
-                        Button("Write it again") { model.summarize(meeting) }
+                        HStack {
+                            Button("Edit") { isEditing = true }
+                            Button("Write it again") { asksToRewrite = true }
+                        }
                     }
                 }
                 if segments.isEmpty { Text("Nothing was said in this meeting.").foregroundStyle(.quiet) }
@@ -147,7 +184,8 @@ struct MeetingDetailView: View {
             size: scale.transcriptBodySize,
             isFinding: $isFinding,
             onRename: { speaker = SpeakerToName(label: $0) },
-            onSelect: chunks.isEmpty ? nil : { play($0.startOffsetMs) }
+            onSelect: chunks.isEmpty ? nil : { play($0.startOffsetMs) },
+            onCorrect: isRunning ? nil : { corrected = $0 }
         )
         .overlay {
             if segments.isEmpty { ContentUnavailableView("Nothing was said", systemImage: "waveform") }
@@ -157,6 +195,30 @@ struct MeetingDetailView: View {
     // MARK: - Suggestions and questions
 
     private var helpView: some View {
+        VStack(spacing: 0) {
+            helpList
+            Divider()
+            HStack {
+                TextField("Ask about this meeting", text: $question, axis: .vertical).lineLimit(1...4).textFieldStyle(.roundedBorder).onSubmit(ask)
+                Button("Ask", action: ask)
+                    .disabled(isRunning || model.answering.contains(meeting.id) || question.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            .padding(16)
+        }
+    }
+
+    private func ask() {
+        guard !isRunning, !model.answering.contains(meeting.id), !question.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        let asked = question
+        question = ""
+        Task {
+            await model.ask(asked, about: meeting)
+            chat = model.store.getChat(meetingId: meeting.id)
+        }
+        chat.append(ChatMessage(meetingId: meeting.id, sender: .user, text: asked))
+    }
+
+    private var helpList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 24) {
                 if !chat.isEmpty {
@@ -168,6 +230,10 @@ struct MeetingDetailView: View {
                                     .foregroundStyle(.quiet)
                                 Text(message.text)
                             }
+                        }
+                        if model.answering.contains(meeting.id) { ProgressView().controlSize(.small).accessibilityLabel("Answering") }
+                        if let problem = model.answerErrors[meeting.id] {
+                            Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.caution)
                         }
                     }
                 }
@@ -230,6 +296,22 @@ struct MeetingDetailView: View {
         segments = model.store.getTranscriptSegments(meetingId: meeting.id).filter { !$0.isProvisional }
     }
 
+    private func speakers(for segment: TranscriptSegment) -> [String] {
+        let known = model.store.getSpeakerProfiles(spaceId: meeting.spaceId).map(\.name)
+        return Array(Set(segments.map(\.speakerLabel) + known + [SpeakerLabel.user, segment.speakerLabel])).sorted()
+    }
+
+    private func save(_ changed: MeetingSummary) {
+        model.store.saveSummary(changed)
+        summary = changed
+    }
+
+    private func tick(_ action: ActionItem) {
+        guard var changed = summary, let index = changed.actionItems.firstIndex(where: { $0.id == action.id }) else { return }
+        changed.actionItems[index].status = action.status == "completed" ? "pending" : "completed"
+        save(changed)
+    }
+
     private func export(_ format: MeetingExportFormat) {
         do {
             guard let data = MeetingExportService.shared.data(format, meeting: meeting, segments: segments, summary: summary) else {
@@ -261,6 +343,7 @@ struct MeetingDetailView: View {
 private struct SummarySections: View {
     let summary: MeetingSummary
     let onPlay: (Int64) -> Void
+    let onTick: (ActionItem) -> Void
 
     var body: some View {
         Text(summary.overview).font(.title3).lineSpacing(3)
@@ -276,9 +359,12 @@ private struct SummarySections: View {
         section("Actions", summary.actionItems) { action in
             let isDone = action.status == "completed"
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Image(systemName: isDone ? "checkmark.circle.fill" : "circle")
-                    .foregroundStyle(.quiet)
-                    .accessibilityLabel(isDone ? "Done" : "Open")
+                Button { onTick(action) } label: {
+                    Image(systemName: isDone ? "checkmark.circle.fill" : "circle").foregroundStyle(.quiet)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isDone ? "Mark \(action.task) as open" : "Mark \(action.task) as done")
+                .help(isDone ? "Mark as open" : "Mark as done")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(action.task).fontWeight(.medium)
                     let details = [action.assignee, action.dueDate.map { "due \($0)" }].compactMap { $0 }.joined(separator: ", ")

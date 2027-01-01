@@ -32,7 +32,7 @@ public struct MainView: View {
         case .live: LiveMeetingView()
         case .meetings: MeetingsView()
         case .memory: MemoryView()
-        case .people: PeopleView()
+        case .people: PeopleView(voices: model.voices)
         }
     }
 

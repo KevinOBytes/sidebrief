@@ -89,6 +89,11 @@ struct DetailRow<Controls: View>: View {
     }
 }
 
+extension Text {
+    /// An example in an empty field, quiet enough not to look like something the user typed.
+    static func hint(_ text: String) -> Text { Text(text).foregroundStyle(.quiet) }
+}
+
 extension View {
     /// Help text below a group in a form. Forms align it to the right unless told otherwise.
     func footnote() -> some View {

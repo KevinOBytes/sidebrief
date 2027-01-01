@@ -5,8 +5,9 @@ enum PastMeetings {
     private static let mostSummaries = 200
     private static let mostTranscripts = 40
 
-    static func passages(in store: LocalDatabaseStore, spaceId: String) -> [MemoryPassage] {
-        let meetings = store.getMeetings(spaceId: spaceId).filter { $0.state == .completed }.prefix(mostSummaries)
+    /// - Parameter excluded: The meeting that is asked about, whose transcript is sent anyway.
+    static func passages(in store: LocalDatabaseStore, spaceId: String, excluding excluded: String? = nil) -> [MemoryPassage] {
+        let meetings = store.getMeetings(spaceId: spaceId).filter { $0.state == .completed && $0.id != excluded }.prefix(mostSummaries)
         return meetings.enumerated().flatMap { position, meeting -> [MemoryPassage] in
             let summary = store.getSummary(meetingId: meeting.id).map(text) ?? ""
             let spoken = position < mostTranscripts
@@ -15,6 +16,11 @@ enum PastMeetings {
                 : ""
             return passages(summary, "summary", of: meeting) + passages(spoken, "transcript", of: meeting)
         }
+    }
+
+    /// The meeting that a passage comes from.
+    static func meeting(of passage: MemoryPassage, in meetings: [Meeting]) -> Meeting? {
+        meetings.first { passage.id.hasPrefix("meeting-\($0.id)-") }
     }
 
     private static func passages(_ text: String, _ part: String, of meeting: Meeting) -> [MemoryPassage] {
@@ -39,7 +45,7 @@ enum PastMeetings {
         }
         let actions = summary.actionItems.map { action in
             let details = [action.assignee, action.dueDate.map { "due \($0)" }].compactMap { $0 }.joined(separator: ", ")
-            return "Action: \(action.task)" + (details.isEmpty ? "" : " (\(details))")
+            return (action.status == "completed" ? "Action, done: " : "Action: ") + action.task + (details.isEmpty ? "" : " (\(details))")
         }
         let questions = summary.unresolvedQuestions.map { "Open question: \($0)" }
         return ([summary.overview] + summary.keyPoints + decisions + actions + questions)

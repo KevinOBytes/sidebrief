@@ -20,6 +20,10 @@ public enum MeetingProblem: Hashable, Sendable {
     case memory
     /// The microphone also hears the loudspeakers.
     case echo
+    /// The month's spending limit is close or reached.
+    case spending
+    /// Something to know although everything works.
+    case notice
 }
 
 /// The numbers that change every moment. They are apart from `LiveMeeting` because every view that observes an object is
@@ -70,6 +74,9 @@ public final class LiveMeeting: ObservableObject {
     /// Stays in place while new suggestions arrive.
     @Published public private(set) var pinnedSuggestion: SuggestionCard?
     @Published public private(set) var isSuggesting = false
+    @Published public private(set) var suggestionsArePaused = false
+    /// The month's spending limit is reached. What the user asks for still works.
+    public private(set) var isOverLimit = false
 
     @Published public private(set) var chat: [ChatMessage] = []
     @Published public private(set) var isAnswering = false
@@ -99,6 +106,11 @@ public final class LiveMeeting: ObservableObject {
     private var sources: [String: AudioSourceType] = [:]
     private var echoes = 0
     private var chatWork: Task<Void, Never>?
+    /// Who a speaker sounds like, by the speaker's label, until the user agrees or not.
+    @Published public private(set) var voiceSuggestions: [String: String] = [:]
+    /// How much speech of each speaker was already compared, in milliseconds.
+    private var comparedSpeech: [String: Int64] = [:]
+    private var voiceWork: Task<Void, Never>?
     private var runningSince: ContinuousClock.Instant?
     private var elapsedBefore: TimeInterval = 0
     /// Longer than any transcription service waits for its own last words.
@@ -216,6 +228,7 @@ public final class LiveMeeting: ObservableObject {
         meeting.totalCompletionTokens = usage.completionTokens
         meeting.estimatedCostUSD = usage.estimatedCostUSD
         store.saveMeeting(meeting)
+        store.addSpending(usage.estimatedCostUSD)
         self.meeting = meeting
         meters.levels = [:]
         phase = .idle
@@ -237,6 +250,8 @@ public final class LiveMeeting: ObservableObject {
         suggestion = nil
         pinnedSuggestion = nil
         isSuggesting = false
+        suggestionsArePaused = false
+        isOverLimit = false
         chatWork?.cancel()
         chat = []
         partialAnswer = nil
@@ -244,6 +259,8 @@ public final class LiveMeeting: ObservableObject {
         sources = [:]
         echoes = 0
         isAnswering = false
+        voiceSuggestions = [:]
+        comparedSpeech = [:]
         chatError = nil
         usage = TokenUsage()
         elapsed = 0
@@ -263,6 +280,7 @@ public final class LiveMeeting: ObservableObject {
         assistance.speakerProfiles = setup.speakerProfiles
         assistance.profile = setup.settings.profile
         assistance.agenda = setup.agenda
+        assistance.hasMemory = setup.hasMemory
         assistance.evaluationCadenceSeconds = setup.settings.suggestionInterval
         assistance.delegate = self
         self.assistance = assistance
@@ -270,10 +288,22 @@ public final class LiveMeeting: ObservableObject {
         // The new translator starts without a language, also when the last meeting used the same one.
         translationLanguage = nil
         setTranslation(setup.settings.translationLanguage)
+        checkLimit()
     }
 
     private func makeTranslator(_ assistant: MeetingAssistant) {
-        let translator = LiveTranslator { try await assistant.translate($0, into: $1) }
+        let previews = setup?.settings.translatesUnfinished != false
+        let preview: @Sendable ([TranscriptSegment], String) async throws -> Billed<[String: String]> = {
+            try await assistant.translate($0, into: $1, quickly: true)
+        }
+        let translator = LiveTranslator(
+            preview: previews ? preview : nil,
+            translate: { try await assistant.translate($0, into: $1) }
+        )
+        translator.onPreview = { [weak self] id, text in
+            guard let self, self.transcript.setPreview(text, for: id) else { return }
+            self.segments = self.transcript.segments
+        }
         translator.onUsage = { [weak self] in self?.add($0) }
         translator.onProblem = { [weak self] in self?.problems[.translation] = $0 }
         translator.onTranslated = { [weak self] in self?.applyTranslations($0) }
@@ -289,10 +319,13 @@ public final class LiveMeeting: ObservableObject {
         feedWork = []
         openTracks = []
         translator = nil
+        voiceWork?.cancel()
+        voiceWork = nil
         // The assistant stays for questions about the finished meeting, but its problems are over.
         problems[.echo] = nil
         problems[.microphone] = nil
         problems[.systemAudio] = nil
+        problems[.notice] = nil
     }
 
     // MARK: - While it runs
@@ -313,6 +346,40 @@ public final class LiveMeeting: ObservableObject {
             translationLanguage = nil
             setTranslation(settings.translationLanguage)
         }
+        checkLimit()
+    }
+
+    /// Stops the suggestions that come by themselves, while the recording and the transcript go on.
+    public func pauseSuggestions(_ isPaused: Bool) {
+        suggestionsArePaused = isPaused
+        assistance?.isPaused = isPaused
+    }
+
+    /// Recording and transcription always go on. A meeting that isn't written down can't be repeated.
+    private func checkLimit() {
+        guard let setup else { return }
+        let limit = setup.settings.monthlyLimit
+        let spent = setup.spentThisMonth + usage.estimatedCostUSD
+        let isOver = limit > 0 && spent >= limit
+        let text: String? = if isOver {
+            "This month's limit of \(MeetingFormat.cost(limit)) is reached. Automatic suggestions and translation have stopped. "
+                + "Recording, transcription and what you ask for go on."
+        } else if limit > 0, spent >= limit * 0.8 {
+            "This month has cost \(MeetingFormat.cost(spent)) of your \(MeetingFormat.cost(limit)) limit."
+        } else {
+            nil
+        }
+        if problems[.spending] != text { problems[.spending] = text }
+        guard isOver != isOverLimit else { return }
+        isOverLimit = isOver
+        assistance?.isOverLimit = isOver
+        translate(into: translationLanguage)
+    }
+
+    private func translate(into language: String?) {
+        translator?.setLanguage(
+            isOverLimit ? nil : language, backlog: transcript.segments.filter { !$0.isProvisional && $0.translation == nil }
+        )
     }
 
     public func setTranslation(_ language: String?) {
@@ -320,7 +387,7 @@ public final class LiveMeeting: ObservableObject {
         translationLanguage = language
         assistance?.language = language.map { LanguageChoice.name(for: $0) }
         problems[.translation] = nil
-        translator?.setLanguage(language, backlog: transcript.segments.filter { !$0.isProvisional && $0.translation == nil })
+        translate(into: language)
     }
 
     public func rename(title: String) {
@@ -335,9 +402,34 @@ public final class LiveMeeting: ObservableObject {
         guard !name.isEmpty, name != label, let meeting else { return }
         transcript.rename(label, to: name)
         segments = transcript.segments
+        voiceSuggestions[label] = nil
         assistance?.renameSpeaker(label, to: name)
         store.renameSpeakerInTranscript(meetingId: meeting.id, oldLabel: label, newLabel: name)
     }
+
+    /// Compares speakers without a name with the voices the user allowed, first after a few seconds of speech and once more
+    /// after a lot of it. The answer is only a suggestion.
+    private func checkVoices() {
+        guard let match = setup?.matchVoice, voiceWork == nil, let meetingId = meeting?.id else { return }
+        let speech = Dictionary(grouping: segments.filter { !$0.isProvisional && $0.speakerLabel.hasPrefix("Speaker ") }, by: \.speakerLabel)
+        let ready = speech.sorted { $0.key < $1.key }.first { label, lines in
+            guard voiceSuggestions[label] == nil else { return false }
+            let length = lines.reduce(0) { $0 + $1.endOffsetMs - $1.startOffsetMs }
+            let compared = comparedSpeech[label] ?? 0
+            return compared == 0 ? length >= 6_000 : compared < 25_000 && length >= 25_000
+        }
+        guard let (label, lines) = ready else { return }
+        comparedSpeech[label] = lines.reduce(0) { $0 + $1.endOffsetMs - $1.startOffsetMs }
+        voiceWork = Task { [weak self] in
+            let name = await match(lines)
+            guard let self, !Task.isCancelled, self.meeting?.id == meetingId else { return }
+            self.voiceWork = nil
+            // The user can have named the speaker in the meantime.
+            if let name, self.segments.contains(where: { $0.speakerLabel == label }) { self.voiceSuggestions[label] = name }
+        }
+    }
+
+    public func dismissVoiceSuggestion(for label: String) { voiceSuggestions[label] = nil }
 
     public func requestHelp() {
         guard phase == .recording || phase == .paused else { return }
@@ -404,6 +496,8 @@ public final class LiveMeeting: ObservableObject {
             store.saveAudioChunk(chunk)
         case .problem(let source, let message):
             problems[source == .microphone ? .microphone : .systemAudio] = message
+        case .notice(let message):
+            problems[.notice] = message
         }
     }
 
@@ -466,6 +560,7 @@ public final class LiveMeeting: ObservableObject {
             let shown = transcript.apply(segment)
             segments = transcript.segments
             assistance?.handleProvisionalSegment(shown)
+            if !shown.isFromUser { translator?.addUnfinished(shown) }
         case .committed(let segment):
             let finished = transcript.apply(segment)
             if finished.isFromUser, EchoFilter.isEcho(finished, of: transcript.segments) {
@@ -473,7 +568,7 @@ public final class LiveMeeting: ObservableObject {
                 return
             }
             segments = transcript.segments
-            store.saveTranscriptSegments([finished])
+            store.saveWhileRunning([finished])
             assistance?.handleCommittedSegment(finished)
             translator?.add(finished)
             // The two sides finish at different times, so the echo can be there first.
@@ -497,8 +592,9 @@ public final class LiveMeeting: ObservableObject {
         let named = transcript.replace(id, with: lines)
         guard !named.isEmpty else { return }
         segments = transcript.segments
-        store.saveTranscriptSegments(named)
+        store.saveWhileRunning(named)
         assistance?.replace(id, with: named)
+        checkVoices()
         // The first part keeps the ID of the whole line, so a translation of the whole would now be wrong for it.
         if named.count > 1 { translator?.replace(id, with: named) }
     }
@@ -526,7 +622,7 @@ public final class LiveMeeting: ObservableObject {
     private func applyTranslations(_ translations: [String: String]) {
         let changed = translations.compactMap { transcript.setTranslation($0.value, for: $0.key) }
         segments = transcript.segments
-        store.saveTranscriptSegments(changed)
+        store.saveWhileRunning(changed)
         assistance?.update(changed)
     }
 
@@ -556,6 +652,7 @@ public final class LiveMeeting: ObservableObject {
         usage.audioDurationSeconds = elapsed
         usage.estimatedCostUSD += TranscriptionCost.dollars(elapsed, with: setup?.transcriberKind) - before
         self.usage = usage
+        checkLimit()
         assistance?.checkPeriodicCadence()
     }
 
@@ -569,6 +666,8 @@ public final class LiveMeeting: ObservableObject {
         } else {
             usage.isCostIncomplete = true
         }
+        // The meeting is already saved, so a later question is added to it.
+        if phase == .idle, let meeting { store.addCost(used, toMeeting: meeting.id) }
     }
 
     private func wait(within limit: Duration, _ condition: () -> Bool) async {
@@ -604,10 +703,11 @@ extension LiveMeeting: AssistanceCoordinatorDelegate {
 /// An estimate of what live transcription costs.
 enum TranscriptionCost {
     static func dollars(_ seconds: TimeInterval, with provider: STTProviderType?) -> Double {
-        // ElevenLabs and OpenAI bill the two tracks separately.
+        // The services bill the two tracks separately.
         switch provider {
         case .elevenlabs: seconds / 3_600 * 0.22 * 2
         case .whisper: seconds / 60 * 0.006 * 2
+        case .groq: seconds / 3_600 * 0.04 * 2
         default: 0
         }
     }

@@ -5,6 +5,8 @@ import Foundation
 final class LiveTranslator {
     var onTranslated: (([String: String]) -> Void)?
     var onUsage: ((LLMUsage) -> Void)?
+    /// Called with a line that isn't finished and what it means so far.
+    var onPreview: ((String, String) -> Void)?
     /// Called with what went wrong, or nil when translation works again.
     var onProblem: ((String?) -> Void)?
 
@@ -14,6 +16,12 @@ final class LiveTranslator {
     private var task: Task<Void, Never>?
     private var hasProblem = false
     private let retryDelay: Duration
+    private let preview: (@Sendable ([TranscriptSegment], String) async throws -> Billed<[String: String]>)?
+    private let previewGap: Duration
+    private var previewTask: Task<Void, Never>?
+    private var lastPreview: (id: String, words: Int, at: ContinuousClock.Instant)?
+    /// Fewer words seldom mean anything yet, and each preview is a request.
+    static let wordsForPreview = 5
 
     static let batchSize = 8
     /// Older lines aren't worth catching up on once this many are waiting.
@@ -21,9 +29,13 @@ final class LiveTranslator {
 
     init(
         retryDelay: Duration = .seconds(5),
+        previewGap: Duration = .milliseconds(2_500),
+        preview: (@Sendable ([TranscriptSegment], String) async throws -> Billed<[String: String]>)? = nil,
         translate: @escaping @Sendable ([TranscriptSegment], String) async throws -> Billed<[String: String]>
     ) {
         self.retryDelay = retryDelay
+        self.previewGap = previewGap
+        self.preview = preview
         self.translate = translate
     }
 
@@ -33,6 +45,9 @@ final class LiveTranslator {
         self.language = language
         task?.cancel()
         task = nil
+        previewTask?.cancel()
+        previewTask = nil
+        lastPreview = nil
         waiting = []
         report(nil)
         if language != nil { backlog.suffix(Self.longestQueue).forEach(add) }
@@ -43,6 +58,25 @@ final class LiveTranslator {
         waiting.append(segment)
         waiting = Array(waiting.suffix(Self.longestQueue))
         startIfIdle()
+    }
+
+    /// Shows what a long sentence means while it is still being said. One request at a time, and only for enough new words.
+    /// A failure isn't reported, because the finished line is translated anyway and reports its own.
+    func addUnfinished(_ segment: TranscriptSegment) {
+        guard let language, let preview, previewTask == nil, segment.isProvisional else { return }
+        let words = segment.text.split(separator: " ").count
+        let known = lastPreview.flatMap { $0.id == segment.id ? $0.words : nil } ?? 0
+        if let lastPreview, ContinuousClock.now - lastPreview.at < previewGap { return }
+        guard words >= known + Self.wordsForPreview else { return }
+        lastPreview = (segment.id, words, .now)
+        previewTask = Task { [weak self] in
+            let result = try? await preview([segment], LanguageChoice.name(for: language))
+            guard !Task.isCancelled, let self else { return }
+            self.previewTask = nil
+            guard let result else { return }
+            self.onUsage?(result.usage)
+            if let text = result.value[segment.id] { self.onPreview?(segment.id, text) }
+        }
     }
 
     /// Translates the parts of a line that was cut where the speaker changed, in place of the whole line.
@@ -63,6 +97,8 @@ final class LiveTranslator {
         }
         task?.cancel()
         task = nil
+        previewTask?.cancel()
+        previewTask = nil
         waiting = []
     }
 

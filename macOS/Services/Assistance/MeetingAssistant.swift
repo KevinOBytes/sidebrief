@@ -166,9 +166,10 @@ public struct MeetingAssistant: Sendable {
     }
 
     /// Translates segments and returns the text by segment ID. Segments already in the language are left out.
-    public func translate(_ segments: [TranscriptSegment], into language: String) async throws -> Billed<[String: String]> {
+    /// - Parameter quickly: Uses the cheaper model, for a line that isn't finished or that is only searched for.
+    public func translate(_ segments: [TranscriptSegment], into language: String, quickly: Bool = false) async throws -> Billed<[String: String]> {
         let reply = try await client.complete(
-            model: liveModel,
+            model: quickly ? automaticModel : liveModel,
             system: MeetingPrompts.translationSystem(language: language),
             messages: [LLMMessage(role: .user, text: MeetingPrompts.lines(segments))],
             schema: TranslationAnswer.schema,

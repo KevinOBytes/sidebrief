@@ -13,6 +13,12 @@ public struct MeetingSetup {
     public var transcriptionProblem: String?
     public var vocabulary: [CustomVocabularyItem]
     public var speakerProfiles: [SpeakerProfile]
+    /// Names the person who sounds like the speaker of some lines, or nil. Nil itself when no voice may be recognized.
+    public var matchVoice: (@Sendable ([TranscriptSegment]) async -> String?)?
+    /// Whether there is anything to find for this space.
+    public var hasMemory = true
+    /// What this month had cost before the meeting.
+    public var spentThisMonth: Double
     public var findMemory: @Sendable (String) async -> [MemoryPassage]
 
     public init(
@@ -25,6 +31,7 @@ public struct MeetingSetup {
         transcriptionProblem: String? = nil,
         vocabulary: [CustomVocabularyItem] = [],
         speakerProfiles: [SpeakerProfile] = [],
+        spentThisMonth: Double = 0,
         findMemory: @escaping @Sendable (String) async -> [MemoryPassage] = { _ in [] }
     ) {
         self.space = space
@@ -36,6 +43,7 @@ public struct MeetingSetup {
         self.transcriptionProblem = transcriptionProblem
         self.vocabulary = vocabulary
         self.speakerProfiles = speakerProfiles
+        self.spentThisMonth = spentThisMonth
         self.findMemory = findMemory
     }
 
@@ -47,7 +55,8 @@ public struct MeetingSetup {
         settings: AppSettings = AppSettings(),
         credentials: CredentialStore = .shared,
         store: LocalDatabaseStore = .shared,
-        memory: MemorySettings = .shared
+        memory: MemorySettings = .shared,
+        voices: VoiceLibrary? = nil
     ) -> MeetingSetup {
         let vocabulary = store.getVocabulary(spaceId: space.id)
         let profiles = store.getSpeakerProfiles(spaceId: space.id)
@@ -55,7 +64,8 @@ public struct MeetingSetup {
             settings: settings, space: space, credentials: credentials,
             vocabulary: vocabulary.map(\.phrase), names: profiles.map(\.name)
         )
-        return MeetingSetup(
+        let facts = store.getMemoryFacts(for: space.id)
+        var setup = MeetingSetup(
             space: space,
             title: title,
             agenda: agenda,
@@ -65,10 +75,15 @@ public struct MeetingSetup {
             transcriptionProblem: problem,
             vocabulary: vocabulary,
             speakerProfiles: profiles,
-            findMemory: memory.finder(for: space.id, facts: store.getMemoryFacts(for: space.id)) {
+            spentThisMonth: store.spending(),
+            findMemory: memory.finder(for: space.id, facts: facts) {
                 PastMeetings.passages(in: store, spaceId: space.id)
             }
         )
+        setup.hasMemory = !facts.isEmpty || memory.connections.contains { $0.spaceIds.contains(space.id) }
+            || !store.getMeetings(spaceId: space.id).isEmpty
+        setup.matchVoice = voices?.matcher(for: profiles)
+        return setup
     }
 
     public static func assistant(
@@ -110,6 +125,10 @@ public struct MeetingSetup {
             return (adapter, problem.map { "\($0) Apple's speech recognition is used instead." })
         }
 
+        func whisper(_ key: String) -> WhisperTranscriptionAdapter {
+            WhisperTranscriptionAdapter(apiKey: key, language: settings.spokenLanguage, vocabulary: vocabulary + names)
+        }
+
         switch settings.transcription {
         case .appleSpeech:
             return apple()
@@ -131,7 +150,18 @@ public struct MeetingSetup {
                 return apple(because: "\(space.name) doesn't allow OpenAI.")
             }
             guard !key.isEmpty else { return apple(because: "Add your OpenAI API key in Settings.") }
-            return (WhisperTranscriptionAdapter(apiKey: key), nil)
+            // The audio must go where the settings say it goes.
+            guard !key.hasPrefix("gsk_") else {
+                return apple(because: "The OpenAI key is a Groq key. Choose Groq Whisper in Settings, Transcription.")
+            }
+            return (whisper(key), nil)
+        case .groq:
+            let key = credentials.value(for: .groq)
+            guard space.allowedProviders.contains("groq") else {
+                return apple(because: "\(space.name) doesn't allow Groq. You can change that in Settings, Spaces.")
+            }
+            guard key.hasPrefix("gsk_") else { return apple(because: "Add your Groq API key in Settings.") }
+            return (whisper(key), nil)
         }
     }
 }

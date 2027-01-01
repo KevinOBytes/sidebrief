@@ -38,6 +38,7 @@ struct TranscriptList: View {
     @Binding var isFinding: Bool
     let onRename: (String) -> Void
     var onSelect: ((TranscriptSegment) -> Void)?
+    var onCorrect: ((TranscriptSegment) -> Void)?
 
     @State private var query = ""
     @State private var current = 0
@@ -78,6 +79,9 @@ struct TranscriptList: View {
                         onRename: onRename,
                         onSelect: onSelect.map { select in { select(segment) } }
                     )
+                    .contextMenu {
+                        if let onCorrect, !segment.isProvisional { Button("Correct this line") { onCorrect(segment) } }
+                    }
                 }
                 Color.clear.frame(height: 1).id("end")
             }

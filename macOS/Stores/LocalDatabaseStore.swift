@@ -175,6 +175,16 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             content_json TEXT NOT NULL,
             created_at REAL
         );
+
+        CREATE TABLE IF NOT EXISTS local_voice_profiles (
+            person_id TEXT PRIMARY KEY,
+            sealed BLOB
+        );
+
+        CREATE TABLE IF NOT EXISTS local_spending (
+            month TEXT PRIMARY KEY,
+            usd REAL NOT NULL
+        );
         """
         queue.sync {
             sqlite3_exec(db, sql, nil, nil, nil)
@@ -189,6 +199,11 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             sqlite3_exec(db, "ALTER TABLE local_speaker_profiles ADD COLUMN gender_estimate TEXT;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_meetings ADD COLUMN master_audio_path TEXT;", nil, nil, nil)
             sqlite3_exec(db, "ALTER TABLE local_transcript_segments ADD COLUMN translation TEXT;", nil, nil, nil)
+            sqlite3_exec(db, "ALTER TABLE local_transcript_segments ADD COLUMN original_text TEXT;", nil, nil, nil)
+            // Earlier versions saved 365 days without showing it to anyone. Nobody chose that, so nothing is deleted for it.
+            if userVersion() < 1 {
+                sqlite3_exec(db, "UPDATE local_context_spaces SET retention_days = 0; PRAGMA user_version = 1;", nil, nil, nil)
+            }
             // Earlier versions kept a full copy of each item here.
             sqlite3_exec(db, "UPDATE sync_outbox SET payload_json = '' WHERE payload_json <> '';", nil, nil, nil)
             sqlite3_exec(db, "DELETE FROM local_speaker_profiles WHERE rowid NOT IN (SELECT min(rowid) FROM local_speaker_profiles GROUP BY space_id, name);", nil, nil, nil)
@@ -201,6 +216,55 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             CREATE INDEX IF NOT EXISTS assistant_items_by_meeting ON local_assistant_items (meeting_id, created_at);
             """, nil, nil, nil)
         }
+    }
+
+    private func userVersion() -> Int {
+        var stmt: OpaquePointer?
+        defer { sqlite3_finalize(stmt) }
+        guard sqlite3_prepare_v2(db, "PRAGMA user_version;", -1, &stmt, nil) == SQLITE_OK, sqlite3_step(stmt) == SQLITE_ROW else { return 0 }
+        return Int(sqlite3_column_int(stmt, 0))
+    }
+
+    // MARK: - Spending
+
+    private static func month(of date: Date) -> String {
+        let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: date)
+        return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
+    }
+
+    /// Kept apart from the meetings, so that deleting a meeting doesn't make the month look cheaper.
+    public func addSpending(_ dollars: Double, at date: Date = Date()) {
+        guard dollars > 0 else { return }
+        queue.sync {
+            var stmt: OpaquePointer?
+            let sql = "INSERT INTO local_spending (month, usd) VALUES (?, ?) ON CONFLICT(month) DO UPDATE SET usd = usd + excluded.usd;"
+            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
+                sqlite3_bind_text(stmt, 1, Self.month(of: date), -1, SQLITE_TRANSIENT)
+                sqlite3_bind_double(stmt, 2, dollars)
+                sqlite3_step(stmt)
+            }
+            sqlite3_finalize(stmt)
+        }
+    }
+
+    public func spending(inMonthOf date: Date = Date()) -> Double {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, "SELECT usd FROM local_spending WHERE month = ?;", -1, &stmt, nil) == SQLITE_OK else { return 0 }
+            sqlite3_bind_text(stmt, 1, Self.month(of: date), -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_double(stmt, 0) : 0
+        }
+    }
+
+    /// Adds what a request about a finished meeting has cost to that meeting and to the month.
+    func addCost(_ usage: LLMUsage, toMeeting id: String) {
+        addSpending(usage.costUSD ?? 0)
+        guard var meeting = getMeeting(id: id) else { return }
+        meeting.totalPromptTokens += usage.promptTokens
+        meeting.totalCompletionTokens += usage.completionTokens
+        meeting.estimatedCostUSD += usage.costUSD ?? 0
+        saveMeeting(meeting)
     }
 
     // MARK: - Meeting Operations
@@ -425,6 +489,19 @@ public final class LocalDatabaseStore: @unchecked Sendable {
 
     public func saveTranscriptSegments(_ segments: [TranscriptSegment]) {
         guard !segments.isEmpty else { return }
+        queue.sync { write(segments) }
+        Set(segments.map(\.meetingId)).forEach(enqueueFinishedMeeting)
+    }
+
+    /// Saves lines of a running meeting without making the screen wait. Reading waits for it, so nothing old is ever read.
+    /// A running meeting isn't copied to a server yet, so the outbox isn't touched.
+    func saveWhileRunning(_ segments: [TranscriptSegment]) {
+        guard !segments.isEmpty else { return }
+        queue.async { self.write(segments) }
+    }
+
+    /// Call it only on `queue`.
+    private func write(_ segments: [TranscriptSegment]) {
         let sql = """
         INSERT INTO local_transcript_segments (id, meeting_id, track_id, speaker_label, text, start_offset_ms, end_offset_ms, is_provisional, revision, created_at, translation)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -438,7 +515,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             revision = excluded.revision;
         """
 
-        queue.sync {
+        do {
             sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil)
             var stmt: OpaquePointer?
             if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -465,7 +542,6 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             sqlite3_finalize(stmt)
             sqlite3_exec(db, "COMMIT;", nil, nil, nil)
         }
-        Set(segments.map(\.meetingId)).forEach(enqueueFinishedMeeting)
     }
 
     public func getTranscriptSegments(meetingId: String) -> [TranscriptSegment] {
@@ -529,6 +605,33 @@ public final class LocalDatabaseStore: @unchecked Sendable {
         enqueueFinishedMeeting(meetingId)
     }
 
+    /// Changes one finished line. What the transcription service wrote is kept beside it.
+    public func correctSegment(_ segment: TranscriptSegment, text: String, speaker: String) {
+        queue.sync {
+            // SQLite reads the old values on the right side, also for the column that is being changed.
+            run(
+                """
+                UPDATE local_transcript_segments SET original_text = COALESCE(original_text, text),
+                    translation = CASE WHEN text = ? THEN translation ELSE NULL END,
+                    text = ?, speaker_label = ?, revision = revision + 1
+                WHERE id = ?;
+                """,
+                with: [text, text, speaker, segment.id]
+            )
+        }
+        enqueueFinishedMeeting(segment.meetingId)
+    }
+
+    func originalText(ofSegment id: String) -> String? {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            guard sqlite3_prepare_v2(db, "SELECT original_text FROM local_transcript_segments WHERE id = ?;", -1, &stmt, nil) == SQLITE_OK else { return nil }
+            sqlite3_bind_text(stmt, 1, id, -1, SQLITE_TRANSIENT)
+            return sqlite3_step(stmt) == SQLITE_ROW ? sqlite3_column_text(stmt, 0).map { String(cString: $0) } : nil
+        }
+    }
+
     public func deleteTranscriptSegments(ids: [String]) {
         queue.sync {
             for id in ids { run("DELETE FROM local_transcript_segments WHERE id = ?;", with: [id]) }
@@ -567,7 +670,7 @@ public final class LocalDatabaseStore: @unchecked Sendable {
         INSERT INTO local_assistant_items (id, meeting_id, kind, content_json, created_at) VALUES (?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET content_json = excluded.content_json;
         """
-        queue.sync {
+        queue.async { [self] in
             var stmt: OpaquePointer?
             if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
                 for (index, value) in [id, meetingId, kind.rawValue, json].enumerated() {
@@ -1351,7 +1454,44 @@ public final class LocalDatabaseStore: @unchecked Sendable {
         }
     }
 
+    /// The people whose voice may be kept. The profile is nil until there was enough speech to make one.
+    func voiceProfiles() -> [String: Data?] {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            var profiles: [String: Data?] = [:]
+            guard sqlite3_prepare_v2(db, "SELECT person_id, sealed FROM local_voice_profiles;", -1, &stmt, nil) == SQLITE_OK else { return profiles }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                guard let id = sqlite3_column_text(stmt, 0) else { continue }
+                let sealed = sqlite3_column_blob(stmt, 1).map { Data(bytes: $0, count: Int(sqlite3_column_bytes(stmt, 1))) }
+                profiles.updateValue(sealed, forKey: String(cString: id))
+            }
+            return profiles
+        }
+    }
+
+    func saveVoiceProfile(_ sealed: Data?, person: String) {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            let sql = "INSERT INTO local_voice_profiles (person_id, sealed) VALUES (?, ?) ON CONFLICT(person_id) DO UPDATE SET sealed = excluded.sealed;"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return }
+            sqlite3_bind_text(stmt, 1, person, -1, SQLITE_TRANSIENT)
+            if let sealed {
+                _ = sealed.withUnsafeBytes { sqlite3_bind_blob(stmt, 2, $0.baseAddress, Int32($0.count), SQLITE_TRANSIENT) }
+            } else {
+                sqlite3_bind_null(stmt, 2)
+            }
+            sqlite3_step(stmt)
+        }
+    }
+
+    func deleteVoiceProfile(person: String) {
+        queue.sync { run("DELETE FROM local_voice_profiles WHERE person_id = ?;", with: [person]) }
+    }
+
     public func deleteSpeakerProfile(id: String) {
+        deleteVoiceProfile(person: id)
         queue.sync {
             let sql = "DELETE FROM local_speaker_profiles WHERE id = ?;"
             var stmt: OpaquePointer?
@@ -1379,7 +1519,8 @@ public final class LocalDatabaseStore: @unchecked Sendable {
             upload_state = excluded.upload_state;
         """
 
-        queue.sync {
+        // A piece arrives every second during a meeting, on the thread that draws the screen.
+        queue.async { [self] in
             sqlite3_exec(db, "BEGIN TRANSACTION;", nil, nil, nil)
             var stmt: OpaquePointer?
             if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
@@ -1415,6 +1556,25 @@ public final class LocalDatabaseStore: @unchecked Sendable {
 
     public func saveAudioChunk(_ chunk: AudioChunk) {
         saveAudioChunks([chunk])
+    }
+
+    /// How many bytes of audio each meeting has.
+    public func recordingSizes() -> [String: Int64] {
+        queue.sync {
+            var stmt: OpaquePointer?
+            defer { sqlite3_finalize(stmt) }
+            var sizes: [String: Int64] = [:]
+            let sql = "SELECT meeting_id, SUM(byte_count) FROM local_audio_chunks GROUP BY meeting_id;"
+            guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK else { return sizes }
+            while sqlite3_step(stmt) == SQLITE_ROW {
+                if let id = sqlite3_column_text(stmt, 0) { sizes[String(cString: id)] = sqlite3_column_int64(stmt, 1) }
+            }
+            return sizes
+        }
+    }
+
+    public func deleteAudioChunks(meetingId: String) {
+        queue.sync { run("DELETE FROM local_audio_chunks WHERE meeting_id = ?;", with: [meetingId]) }
     }
 
     public func getAudioChunks(meetingId: String) -> [AudioChunk] {

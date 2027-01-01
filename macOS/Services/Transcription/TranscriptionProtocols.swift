@@ -29,6 +29,7 @@ public enum STTProviderType: String, CaseIterable, Identifiable, Sendable {
     case appleSpeech = "apple_speech"
     case elevenlabs = "elevenlabs"
     case whisper = "whisper"
+    case groq = "groq"
 
     public var id: String { rawValue }
 
@@ -40,6 +41,8 @@ public enum STTProviderType: String, CaseIterable, Identifiable, Sendable {
             return "ElevenLabs Scribe"
         case .whisper:
             return "OpenAI Whisper"
+        case .groq:
+            return "Groq Whisper"
         }
     }
 }

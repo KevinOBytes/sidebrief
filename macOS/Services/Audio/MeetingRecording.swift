@@ -28,6 +28,16 @@ public enum MeetingRecording {
         AudioKeychainManager.shared.deleteKey(for: meetingId)
     }
 
+    /// The finished meetings whose recording is older than their space keeps recordings.
+    static func expired(_ meetings: [Meeting], spaces: [ContextSpace], withAudio: Set<String>, now: Date = Date()) -> [Meeting] {
+        let days = Dictionary(spaces.map { ($0.id, $0.retentionDays) }) { first, _ in first }
+        return meetings.filter { meeting in
+            guard meeting.state == .completed, withAudio.contains(meeting.id), let kept = days[meeting.spaceId], kept > 0 else { return false }
+            let end = meeting.actualEndTime ?? meeting.actualStartTime ?? meeting.createdAt
+            return now.timeIntervalSince(end) > Double(kept) * 86_400
+        }
+    }
+
     /// Writes one unencrypted stereo WAV file where the user asked for it, with the user on the left and everyone
     /// else on the right. It works through the meeting a little at a time, so a long one doesn't fill the memory.
     /// - Returns: How many pieces couldn't be read and are silent in the file.

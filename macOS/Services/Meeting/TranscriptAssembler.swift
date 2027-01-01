@@ -9,6 +9,10 @@ struct TranscriptAssembler {
     mutating func apply(_ incoming: TranscriptSegment) -> TranscriptSegment {
         var segment = incoming
         segment.speakerLabel = names[segment.speakerLabel] ?? segment.speakerLabel
+        // The next words of the same line arrive several times a second, and its first translation stays until there is a newer one.
+        if segment.isProvisional, segment.translation == nil {
+            segment.translation = segments.first { $0.id == segment.id && $0.isProvisional }?.translation
+        }
         segments.removeAll { $0.id == segment.id || ($0.isProvisional && $0.trackId == segment.trackId) }
         if segment.isProvisional {
             segments.append(segment)
@@ -65,6 +69,13 @@ struct TranscriptAssembler {
         guard let index = segments.firstIndex(where: { $0.id == id }) else { return nil }
         segments[index].translation = text
         return segments[index]
+    }
+
+    /// Only for a line that is still being said. A finished one gets a translation of all of it.
+    mutating func setPreview(_ text: String, for id: String) -> Bool {
+        guard let index = segments.firstIndex(where: { $0.id == id && $0.isProvisional }) else { return false }
+        segments[index].translation = text
+        return true
     }
 
     mutating func dropUnfinished() {

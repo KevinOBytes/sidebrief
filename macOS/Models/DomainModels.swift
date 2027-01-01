@@ -6,6 +6,7 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
     public let id: String
     public var name: String
     public var description: String
+    /// How long recordings are kept, in days. 0 keeps them until the user deletes them. Transcripts always stay.
     public var retentionDays: Int
     public var allowedProviders: [String]
     public var customPrompt: String
@@ -16,7 +17,7 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
         id: String = UUID().uuidString,
         name: String,
         description: String = "",
-        retentionDays: Int = 365,
+        retentionDays: Int = 0,
         allowedProviders: [String] = ["elevenlabs", "openrouter", "openai"],
         customPrompt: String = "",
         createdAt: Date = Date(),
@@ -42,8 +43,7 @@ public struct ContextSpace: Identifiable, Codable, Sendable, Hashable {
             id: "space-work",
             name: "Work",
             description: "Primary workspace for work meetings, architecture, and team discussions",
-            retentionDays: 365,
-            allowedProviders: ["elevenlabs", "openrouter", "openai", "anthropic"],
+            allowedProviders: ["elevenlabs", "openrouter", "openai", "anthropic", "groq"],
             customPrompt: "These are work meetings. Give short, direct answers in plain words, and name the next step when there is one."
         )
     ]

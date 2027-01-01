@@ -34,7 +34,7 @@ struct LiveMeetingView: View {
 
     /// Suggestion problems are shown beside the suggestions.
     private var shownProblems: [(MeetingProblem, String)] {
-        [.microphone, .systemAudio, .transcription, .echo, .translation, .memory].compactMap { problem in
+        [.microphone, .systemAudio, .transcription, .echo, .spending, .notice, .translation, .memory].compactMap { problem in
             live.problems[problem].map { (problem, $0) }
         }
     }
@@ -176,7 +176,13 @@ private struct ReadyView: View {
     @ViewBuilder
     private var upcoming: some View {
         if !calendar.hasCalendarAccess {
-            Button("Show meetings from your calendar") { calendar.requestAccess { _ in } }.buttonStyle(.link)
+            Button("Show meetings from your calendar") {
+                if calendar.wasRefused { PrivacySettings.calendar.open() } else { calendar.requestAccess { _ in } }
+            }
+            .buttonStyle(.link)
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                calendar.checkAuthorization()
+            }
         } else if !calendar.upcomingEvents.isEmpty {
             RowGroup("Next in your calendar") {
                 ForEach(calendar.upcomingEvents.prefix(4)) { event in
@@ -334,6 +340,24 @@ private struct LiveTranscript: View {
     @State private var speaker: SpeakerToName?
 
     var body: some View {
+        VStack(spacing: 0) {
+            ForEach(live.voiceSuggestions.sorted { $0.key < $1.key }, id: \.key) { label, name in
+                HStack {
+                    Label("\(label) sounds like \(name).", systemImage: "person.wave.2")
+                    Spacer()
+                    Button("Use the name") { if let meeting = live.meeting { model.nameSpeaker(label, to: name, in: meeting) } }
+                    Button("No") { live.dismissVoiceSuggestion(for: label) }
+                }
+                .controlSize(.small)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                Divider()
+            }
+            transcript
+        }
+    }
+
+    private var transcript: some View {
         TranscriptList(
             segments: live.segments,
             size: scale.transcriptBodySize,

@@ -19,12 +19,20 @@ or meeting content belong here.
 - **Track IDs start with `mic-` or `system-`**, because a saved piece keeps only the ID, and playback has to know the side.
 - **The evidence comes before the response** in `SuggestionAnswer.schema`. Models answer in that order, so the response can be
   shown while the rest is being written, with its quotes already checked. Don't move it back.
-- **No voice matching on the Mac.** Comparing pitch and five frequency bands gave two people with similar voices one name.
-  ElevenLabs labels speakers; the other services show "Others". A wrong name is worse than none.
+- **Voices are suggested, never assigned.** Comparing pitch and five frequency bands gave two people with similar voices one
+  name, so that is gone. ElevenLabs separates speakers. The owner approved voice profiles person by person on 2026-12-31: a
+  real speaker model compares them, and the user confirms. A wrong name is worse than none.
+- **The voice model is used without a package.** FluidAudio runs the same model but brings a prebuilt binary and much else.
+  The five files are pinned by commit and SHA-256 in `VoiceModel`. The limits in `VoiceMatcher` aren't tested on real calls yet.
 - **The agenda is material, not an instruction.** It can come from someone else's calendar invitation, so it never goes into
   the system prompt. The user's profile and the space's instructions do.
 - **Echoes are found by words and time** (`EchoFilter`), and only left out of the transcript. The recording keeps them.
 - **Memory is opt-in per space.** Found sources are offered, never connected automatically.
+- **Work sources are copied, not queried.** GitHub and Slack are read into memory every ten minutes at most and searched on the
+  Mac. What is said in a meeting never becomes a search at a work service. A refused token removes the copy.
+- **The hidden 365 days were never a choice.** Earlier versions saved them for each space without showing them, so the first
+  start sets them to 0, which keeps recordings.
+- **The spending limit never stops recording or transcription.** It stops only what the app asks for by itself.
 - **Sync is one-way and keeps ids only.** The outbox never holds content. An entry leaves it only after the server
   confirmed it, and a newer change gets a new entry, so a slow answer can't clear it. Audio is never sent.
 - **Paused time doesn't count** (`RecordingClock`), so the transcript, the timer and playback agree.
@@ -51,5 +59,5 @@ or meeting content belong here.
 
 ## Next
 
-- Email, Drive, Slack and GitHub as memory sources.
+- Email and Drive as memory sources.
 - Encryption of the local database.
